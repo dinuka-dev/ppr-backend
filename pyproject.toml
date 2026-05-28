@@ -1,0 +1,19 @@
+[project]
+name = "property-matching-backend-improved"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "browserforge[all]>=1.2.4",
+    "curl-cffi>=0.15.0",
+    "logfire>=4.33.0",
+    "numpy>=2.4.6",
+    "openpyxl>=3.1.5",
+    "pandas>=3.0.3",
+    "playwright>=1.60.0",
+    "psycopg2-binary>=2.9.12",
+    "pydantic-ai>=1.102.0",
+    "python-dotenv>=1.2.2",
+    "scrapling>=0.4.8",
+]

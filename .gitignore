@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-
+
+
+# Virtual environments
+.env
+.venv
+
+.logfire/
+samples/
+normalization/__pycache__/
+scoring/__pycache__/
+utils/__pycache__/

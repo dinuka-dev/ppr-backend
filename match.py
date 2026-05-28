@@ -1,0 +1,257 @@
+import json
+import asyncio
+import time
+
+from scoring.gates import (
+    get_hard_gate_eval_for_property_id,
+    summarize_evaluations,
+    evaluate_hard_gates,
+    HardGateEvaluation
+)
+
+import utils.db
+from agents import create_scoring_agent, configure_observability
+from utils.prompts import SCORE_PROMPTS
+from scoring.scoring_schemas import OUTPUT_SCHEMAS
+from scoring.scoring_tools import build_google_maps_tools
+from utils.utils import format_user_prompt, build_matching_score_data, calculate_weighted_score
+
+MAX_REPEAT_ERRORS = 3
+
+
+async def score_a_property(req_id: str, prop_id: str):
+    try:
+        # Step 1: Get [property, requirement] data from DB
+        req = utils.db.get_requirement_by_id(req_id)
+        prop = utils.db.get_property_by_id(prop_id)
+        if not req or not prop:
+            print(f"Requirement or property not found for IDs: {req_id}, {prop_id}")
+            return None
+
+        # Step 2: Start scoring for each criterion group
+        criteria_groups = ["location", "building_and_space", "planning_and_legal", "others"]
+        results: dict = {}
+        repeat_errors = 0
+        total_time_taken = 0.0
+
+        for criteria in criteria_groups:
+            # Step 2.1: Prepare prompts and output schema for the criteria group
+            start_time = time.time()
+            system_prompt = SCORE_PROMPTS[criteria]
+            user_prompt = format_user_prompt(prop, req, criteria)
+            output_schema = OUTPUT_SCHEMAS[criteria]
+
+            # Step 2.2: Load Tools
+            tools = None
+            if criteria == "location":
+                tools = build_google_maps_tools()
+
+            # Step 2.3: Create the scoring agent
+            agent = create_scoring_agent(
+                name=f"{criteria.capitalize()}ScoringAgent",
+                instructions=system_prompt,
+                output_type=output_schema,
+                tools=tools
+            )
+
+            # Step 2.4: Run the agent and get the scores
+            try:
+                agent_result = await agent.run(user_prompt)
+                repeat_errors = 0  # reset repeat errors on success
+            except Exception as e:
+                print(f"Error in {criteria} scoring agent for property {prop_id}: {e}")
+                repeat_errors += 1
+                if repeat_errors >= MAX_REPEAT_ERRORS:
+                    raise RuntimeError("Too many errors, exiting")
+                
+            results[criteria] = agent_result.output
+
+            # Step 2.5: Optional Output the time taken and token usage
+            end_time = time.time()
+            time_taken = end_time - start_time
+            total_time_taken += time_taken
+            print(f"------------ USAGE FOR {criteria.upper()} ------------")
+            print(f"- TIME TAKEN: {time_taken} seconds")
+            print(f"- TOKEN USAGE: {agent_result.usage()}")
+
+        # Step 2.6: Total time taken for all criteria groups
+        print(f"============ TOTAL TIME TAKEN FOR ALL CRITERIA: {total_time_taken} seconds ============")
+
+        # Step 3: Combine results
+        combined_scores = {
+            **results["location"].model_dump(),
+            **results["building_and_space"].model_dump(),
+            **results["planning_and_legal"].model_dump(),
+            **results["others"].model_dump(),
+        }
+        return combined_scores
+
+    except Exception as e:
+        print(f"Error scoring property {prop_id}: {e}")
+        return None     
+
+
+async def run_matching_task(task: dict = None):
+    # Step 0: Prepare task data
+    task_id = task.get("id", None)
+    req_id = task.get("requirement_id", None)
+    property_ids = task.get("property_ids", [])
+    weights = task.get("weights", {})
+
+    # Step 1: Update task status to "running" in DB
+    utils.db.update_matching_task_status(task_id, "running")
+
+    # Step 2: Get properties and requirements from DB
+    if not property_ids:
+        utils.db.update_matching_task_status(task_id, "failed")
+        utils.db.update_matching_task_error(task_id, "No property IDs provided for matching.")
+        print("No property IDs provided for matching.")
+        return
+
+    try:    
+        properties = utils.db.get_properties_by_ids(property_ids)
+        requirement = utils.db.get_requirement_by_id(req_id)
+        utils.db.update_matching_task_progress_total(task_id, len(properties))
+        
+        if not requirement or not properties:
+            utils.db.update_matching_task_status(task_id, "failed")
+            utils.db.update_matching_task_error(task_id, "Requirement or properties not found.")
+            print(f"Requirement or properties not found for Task: {task_id}")
+            return
+        
+        # Step 3: Apply Hard Gates to filter out properties that don't meet minimum criteria
+        hard_gate_evaluations: list[HardGateEvaluation] = []
+        for prop in properties:
+            res = evaluate_hard_gates(prop, requirement)
+            hard_gate_evaluations.append(res)
+
+        # Step 3.1: Optional - Show summary of hard gate evaluations
+        summary = summarize_evaluations(hard_gate_evaluations)
+        print(json.dumps(summary, indent=4))
+
+        # Step 4: Link Hard Gate evaluation results to properties
+        props_with_hard_gate_results = []
+        for prop in properties:
+            eval_result = get_hard_gate_eval_for_property_id(prop["id"], hard_gate_evaluations)
+            props_with_hard_gate_results.append({"property": prop, "hard_gate_eval": eval_result.to_dict()})
+
+        # Step 5: Start Scoring for properties that passed hard gates
+        retry_properties = []
+        ready_properties = []
+        failed_properties = []
+        completely_failed_count = 0
+
+        # Step 5.1: Scoring First Attempt
+        for prop in props_with_hard_gate_results:
+            if prop["hard_gate_eval"]["keep"] == False:
+                data = build_matching_score_data(
+                    req_id=req_id,
+                    prop=prop,
+                    combined_scores=None,
+                    task_id=task_id,
+                    success=True,
+                )
+                ready_properties.append(data)
+            else:
+                combined_scores = await score_a_property(req_id, prop['property']['id'])
+                if combined_scores is None:
+                    retry_properties.append(prop)
+                else:
+                    data = build_matching_score_data(
+                        req_id=req_id,
+                        prop=prop,
+                        combined_scores=combined_scores,
+                        task_id=task_id,
+                        success=True,
+                    )
+                    ready_properties.append(data)
+                
+            # Update progress in DB after each property is scored
+            utils.db.update_matching_task_progress_done(task_id, len(ready_properties))
+
+        # Step 7: Check for failed properties and retry if needed
+        total_properties = len(properties)
+        failed_count = len(retry_properties)
+        as_a_percent = (failed_count / total_properties * 100) if total_properties > 0 else 0
+        if as_a_percent > 30:
+            print(f"Something went wrong {failed_count} properties failed to score out of {total_properties} properties")
+
+            # Step 7.1: Add these as "failed" in DB and move on (instead of retrying) to avoid infinite loops and long delays
+            for prop in retry_properties:
+                data = build_matching_score_data(
+                    req_id=req_id,
+                    prop=prop,
+                    combined_scores=None,
+                    task_id=task_id,
+                    success=False,
+                )
+                ready_properties.append(data)
+                failed_properties.append(data)
+
+                # Update progress in DB after each property is marked as failed
+                utils.db.update_matching_task_progress_done(task_id, len(ready_properties))
+
+            completely_failed_count = len(failed_properties)
+
+        else:
+            # Step 7.2: Retry failed properties
+            for prop in retry_properties:
+                combined_scores = await score_a_property(req_id, prop['property']['id'])
+                if combined_scores is None:
+                    data = build_matching_score_data(
+                        req_id=req_id,
+                        prop=prop,
+                        combined_scores=None,
+                        task_id=task_id,
+                        success=False,
+                    )
+                    ready_properties.append(data)
+                    completely_failed_count += 1
+                else:
+                    data = build_matching_score_data(
+                        req_id=req_id,
+                        prop=prop,
+                        combined_scores=combined_scores,
+                        task_id=task_id,
+                        success=True,
+                    )
+                    print(data)
+                    ready_properties.append(data)
+
+                # Update progress in DB after each property is scored
+                utils.db.update_matching_task_progress_done(task_id, len(ready_properties))
+
+        # Step 8: Optional - Print summary of results
+        print(f"Total properties: {total_properties}")
+        print(f"Hard Gates Failed: {len([p for p in props_with_hard_gate_results if p['hard_gate_eval']['keep'] == False])}")
+        print(f"Failed to Score: {completely_failed_count}")
+
+        # Step 9: save results to DB with final weighted score
+        for prop in ready_properties:
+            score = calculate_weighted_score(prop, weights)
+            prop["score"] = score
+            utils.db.insert_matching_score(prop)
+
+        # Step 11: Update task status to "completed" in DB
+        utils.db.update_matching_task_status(task_id, "completed")
+
+    except Exception as e:
+        print(f"Error processing matching task {task_id}: {e}")
+        utils.db.update_matching_task_status(task_id, "failed")
+        utils.db.update_matching_task_error(task_id, str(e))
+
+
+async def matching():
+    pending_tasks = utils.db.get_matching_tasks_by_status("pending", task_type="normal")
+    print(f"Found {len(pending_tasks)} pending matching tasks in the database.")
+    if not pending_tasks:
+        return
+    
+    task = pending_tasks[0]
+    await run_matching_task(task)
+
+
+if __name__ == "__main__":
+    # configure_observability()
+    asyncio.run(matching())
+
