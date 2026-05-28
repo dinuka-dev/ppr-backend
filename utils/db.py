@@ -22,19 +22,19 @@ load_dotenv()
 
 def db_connection():
     """
-    Establish a connection to the PostgreSQL database using POSTGRESS_CONNECTION_URL.
+    Establish a connection to the PostgreSQL database.
 
     Returns:
         psycopg2.extensions.connection: An active PostgreSQL database connection.
 
     Raises:
-        ValueError: If POSTGRESS_CONNECTION_URL is missing from .env.
+        ValueError: If no database connection URL is configured.
         Exception: If the connection attempt fails.
     """
-    DATABASE_URL = os.getenv("POSTGRESS_CONNECTION_URL")
+    DATABASE_URL = os.getenv("POSTGRESS_CONNECTION_URL") or os.getenv("DATABASE_URL")
 
     if not DATABASE_URL:
-        raise ValueError("POSTGRESS_CONNECTION_URL is missing from .env")
+        raise ValueError("POSTGRESS_CONNECTION_URL or DATABASE_URL is missing from environment")
 
     try:
         conn = psycopg2.connect(DATABASE_URL)
