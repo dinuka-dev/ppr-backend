@@ -75,9 +75,9 @@ async def score_a_property(req_id: str, prop_id: str):
             end_time = time.time()
             time_taken = end_time - start_time
             total_time_taken += time_taken
-            print(f"------------ USAGE FOR {criteria.upper()} ------------")
-            print(f"- TIME TAKEN: {time_taken} seconds")
-            print(f"- TOKEN USAGE: {agent_result.usage()}")
+            # print(f"------------ USAGE FOR {criteria.upper()} ------------")
+            # print(f"- TIME TAKEN: {time_taken} seconds")
+            # print(f"- TOKEN USAGE: {agent_result.usage()}")
 
         # Step 2.6: Total time taken for all criteria groups
         print(f"============ TOTAL TIME TAKEN FOR ALL CRITERIA: {total_time_taken} seconds ============")
@@ -131,8 +131,8 @@ async def run_matching_task(task: dict = None):
             hard_gate_evaluations.append(res)
 
         # Step 3.1: Optional - Show summary of hard gate evaluations
-        summary = summarize_evaluations(hard_gate_evaluations)
-        print(json.dumps(summary, indent=4))
+        # summary = summarize_evaluations(hard_gate_evaluations)
+        # print(json.dumps(summary, indent=4))
 
         # Step 4: Link Hard Gate evaluation results to properties
         props_with_hard_gate_results = []
