@@ -31,7 +31,6 @@ async def score_a_property(req_id: str, prop_id: str):
         # Step 2: Start scoring for each criterion group
         criteria_groups = ["location", "building_and_space", "planning_and_legal", "others"]
         results: dict = {}
-        repeat_errors = 0
         total_time_taken = 0.0
 
         for criteria in criteria_groups:
@@ -55,14 +54,20 @@ async def score_a_property(req_id: str, prop_id: str):
             )
 
             # Step 2.4: Run the agent and get the scores
-            try:
-                agent_result = await agent.run(user_prompt)
-                repeat_errors = 0  # reset repeat errors on success
-            except Exception as e:
-                print(f"Error in {criteria} scoring agent for property {prop_id}: {e}")
-                repeat_errors += 1
-                if repeat_errors >= MAX_REPEAT_ERRORS:
-                    raise RuntimeError("Too many errors, exiting")
+            for attempt in range(1, MAX_REPEAT_ERRORS + 1):
+                try:
+                    agent_result = await agent.run(user_prompt)
+                    break
+                except Exception as e:
+                    print(
+                        f"Error in {criteria} scoring agent for property {prop_id} "
+                        f"(attempt {attempt}/{MAX_REPEAT_ERRORS}): {e}"
+                    )
+                    if attempt >= MAX_REPEAT_ERRORS:
+                        raise RuntimeError(
+                            f"Too many errors in {criteria} scoring for property {prop_id}"
+                        ) from e
+                    await asyncio.sleep(3.0)
                 
             results[criteria] = agent_result.output
 
