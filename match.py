@@ -17,6 +17,7 @@ from scoring.scoring_tools import build_google_maps_tools
 from utils.utils import format_user_prompt, build_matching_score_data, calculate_weighted_score
 
 MAX_REPEAT_ERRORS = 3
+MATCHING_CONCURRENCY = 3
 
 
 async def score_a_property(req_id: str, prop_id: str):
@@ -102,6 +103,7 @@ async def run_matching_task(task: dict = None):
     req_id = task.get("requirement_id", None)
     property_ids = task.get("property_ids", [])
     weights = task.get("weights", {})
+    semaphore = asyncio.Semaphore(MATCHING_CONCURRENCY)
 
     # Step 1: Update task status to "running" in DB
     utils.db.update_matching_task_status(task_id, "running")
@@ -116,7 +118,11 @@ async def run_matching_task(task: dict = None):
     try:    
         properties = utils.db.get_properties_by_ids(property_ids)
         requirement = utils.db.get_requirement_by_id(req_id)
-        utils.db.update_matching_task_progress_total(task_id, len(properties))
+        await asyncio.to_thread(
+            utils.db.update_matching_task_progress_total,
+            task_id,
+            len(properties),
+        )
         
         if not requirement or not properties:
             utils.db.update_matching_task_status(task_id, "failed")
@@ -147,7 +153,7 @@ async def run_matching_task(task: dict = None):
         completely_failed_count = 0
 
         # Step 5.1: Scoring First Attempt
-        for prop in props_with_hard_gate_results:
+        async def process_property(prop: dict):
             if prop["hard_gate_eval"]["keep"] == False:
                 data = build_matching_score_data(
                     req_id=req_id,
@@ -156,23 +162,39 @@ async def run_matching_task(task: dict = None):
                     task_id=task_id,
                     success=True,
                 )
-                ready_properties.append(data)
-            else:
+                return prop, data
+
+            async with semaphore:
                 combined_scores = await score_a_property(req_id, prop['property']['id'])
-                if combined_scores is None:
-                    retry_properties.append(prop)
-                else:
-                    data = build_matching_score_data(
-                        req_id=req_id,
-                        prop=prop,
-                        combined_scores=combined_scores,
-                        task_id=task_id,
-                        success=True,
-                    )
-                    ready_properties.append(data)
-                
+
+            if combined_scores is None:
+                return prop, None
+
+            data = build_matching_score_data(
+                req_id=req_id,
+                prop=prop,
+                combined_scores=combined_scores,
+                task_id=task_id,
+                success=True,
+            )
+            return prop, data
+
+        first_attempt_results = await asyncio.gather(
+            *(process_property(prop) for prop in props_with_hard_gate_results)
+        )
+
+        for prop, data in first_attempt_results:
+            if data is None:
+                retry_properties.append(prop)
+            else:
+                ready_properties.append(data)
+
             # Update progress in DB after each property is scored
-            utils.db.update_matching_task_progress_done(task_id, len(ready_properties))
+            await asyncio.to_thread(
+                utils.db.update_matching_task_progress_done,
+                task_id,
+                len(ready_properties),
+            )
 
         # Step 7: Check for failed properties and retry if needed
         total_properties = len(properties)
@@ -194,14 +216,20 @@ async def run_matching_task(task: dict = None):
                 failed_properties.append(data)
 
                 # Update progress in DB after each property is marked as failed
-                utils.db.update_matching_task_progress_done(task_id, len(ready_properties))
+                await asyncio.to_thread(
+                    utils.db.update_matching_task_progress_done,
+                    task_id,
+                    len(ready_properties),
+                )
 
             completely_failed_count = len(failed_properties)
 
         else:
             # Step 7.2: Retry failed properties
-            for prop in retry_properties:
-                combined_scores = await score_a_property(req_id, prop['property']['id'])
+            async def retry_property(prop: dict):
+                async with semaphore:
+                    combined_scores = await score_a_property(req_id, prop['property']['id'])
+
                 if combined_scores is None:
                     data = build_matching_score_data(
                         req_id=req_id,
@@ -210,22 +238,35 @@ async def run_matching_task(task: dict = None):
                         task_id=task_id,
                         success=False,
                     )
-                    ready_properties.append(data)
+                    return data, True
+
+                data = build_matching_score_data(
+                    req_id=req_id,
+                    prop=prop,
+                    combined_scores=combined_scores,
+                    task_id=task_id,
+                    success=True,
+                )
+                return data, False
+
+            retry_results = await asyncio.gather(
+                *(retry_property(prop) for prop in retry_properties)
+            )
+
+            for data, failed in retry_results:
+                if failed:
                     completely_failed_count += 1
                 else:
-                    data = build_matching_score_data(
-                        req_id=req_id,
-                        prop=prop,
-                        combined_scores=combined_scores,
-                        task_id=task_id,
-                        success=True,
-                    )
                     print(data)
-                    ready_properties.append(data)
+
+                ready_properties.append(data)
 
                 # Update progress in DB after each property is scored
-                utils.db.update_matching_task_progress_done(task_id, len(ready_properties))
-
+                await asyncio.to_thread(
+                    utils.db.update_matching_task_progress_done,
+                    task_id,
+                    len(ready_properties),
+                )
         # Step 8: Optional - Print summary of results
         print(f"Total properties: {total_properties}")
         print(f"Hard Gates Failed: {len([p for p in props_with_hard_gate_results if p['hard_gate_eval']['keep'] == False])}")
@@ -257,6 +298,6 @@ async def matching():
 
 
 if __name__ == "__main__":
-    # configure_observability()
+    configure_observability()
     asyncio.run(matching())
 

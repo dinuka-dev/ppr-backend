@@ -4,7 +4,7 @@ from datetime import datetime
 from match import matching
 from adjust import weight_adjustment
 from normalize import normalize_requirements, normalize_properties
-
+from agents import configure_observability
 
 async def run_every_after_finish(name, func, delay_seconds=120):
     while True:
@@ -40,4 +40,5 @@ async def main():
     
 
 if __name__ == "__main__":
+    configure_observability()
     asyncio.run(main())

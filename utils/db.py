@@ -1211,7 +1211,11 @@ def insert_matching_score(score_data: Dict[str, Any], conn: Optional[Any] = None
     except Exception:
         conn.rollback()
         raise
-
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 def update_final_score(score_id: int, final_score: float) -> bool:
     """
