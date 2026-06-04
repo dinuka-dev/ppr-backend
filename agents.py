@@ -19,7 +19,7 @@ DEFAULT_MODEL = "x-ai/grok-4.3" #"google/gemini-3-flash-preview"  "openai/gpt-5.
 DEFAULT_REASONING = {"effort": "high"}
 
 def configure_observability() -> None:
-    logfire.configure()
+    logfire.configure(send_to_logfire="if-token-present")
     logfire.instrument_pydantic_ai()
     logfire.instrument_httpx(capture_all=True)
 
