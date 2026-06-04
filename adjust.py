@@ -1,9 +1,19 @@
 import asyncio
 
 import utils.db
+from scoring.qualification import evaluate_match_qualification
 from utils.utils import get_matching_scores_by_task_id, calculate_weighted_score
 
 MAX_REPEAT_ERRORS = 3
+
+
+def get_qualified_source_scores(source_scores: list[dict]) -> list[dict]:
+    return [
+        score_row
+        for score_row in source_scores
+        if evaluate_match_qualification(score_row).qualified
+    ]
+
 
 async def process_a_score(score_row: dict, new_weights: dict, task_id: int) -> dict:
     # Step 1: Remove "id" from the row if it exists
@@ -27,17 +37,22 @@ async def run_weight_adjusted_task(task: dict) -> None:
         new_weights = task["weights"]
         source_task_id = task["source_task_id"]
         source_scores = get_matching_scores_by_task_id(source_task_id)
-        utils.db.update_matching_task_progress_total(task_id, len(source_scores))
+        qualified_source_scores = get_qualified_source_scores(source_scores)
+        utils.db.update_matching_task_progress_total(task_id, len(qualified_source_scores))
+        skipped_count = len(source_scores) - len(qualified_source_scores)
 
         # Step 2: Process Each Score Row With New Weights
         processed_rows = []
-        for score_row in source_scores:
+        for score_row in qualified_source_scores:
             new_row = await process_a_score(score_row, new_weights, task_id)
             processed_rows.append(new_row)
+        print(f"Qualified Source Rows: {len(qualified_source_scores)}")
+        print(f"Skipped Unqualified Source Rows: {skipped_count}")
         print(f"All Rows Processed: {len(processed_rows)}")
 
         # Step 3: Update The Database
-        utils.db.insert_weight_adjusted_score_rows(processed_rows)
+        if processed_rows:
+            utils.db.insert_weight_adjusted_score_rows(processed_rows)
         utils.db.update_matching_task_progress_done(task_id, len(processed_rows))
         utils.db.update_matching_task_status(task_id, "completed")
 

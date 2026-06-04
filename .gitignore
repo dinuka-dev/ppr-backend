@@ -16,3 +16,5 @@ samples/
 normalization/__pycache__/
 scoring/__pycache__/
 utils/__pycache__/
+
+.scratch/

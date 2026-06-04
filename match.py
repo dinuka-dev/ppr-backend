@@ -14,6 +14,7 @@ from agents import create_scoring_agent, configure_observability
 from utils.prompts import SCORE_PROMPTS
 from scoring.scoring_schemas import OUTPUT_SCHEMAS
 from scoring.scoring_tools import build_google_maps_tools
+from scoring.qualification import evaluate_match_qualification
 from utils.utils import format_user_prompt, build_matching_score_data, calculate_weighted_score
 
 MAX_REPEAT_ERRORS = 3
@@ -268,15 +269,37 @@ async def run_matching_task(task: dict = None):
                     len(ready_properties),
                 )
         # Step 8: Optional - Print summary of results
-        print(f"Total properties: {total_properties}")
-        print(f"Hard Gates Failed: {len([p for p in props_with_hard_gate_results if p['hard_gate_eval']['keep'] == False])}")
-        print(f"Failed to Score: {completely_failed_count}")
+        hard_gate_failure_count = len([
+            p for p in props_with_hard_gate_results
+            if p["hard_gate_eval"]["keep"] == False
+        ])
+        ai_scoring_failure_count = completely_failed_count
+        print(f"Total Selected Properties: {total_properties}")
+        print(f"Hard Gates Failed: {hard_gate_failure_count}")
+        print(f"Failed to Score: {ai_scoring_failure_count}")
 
-        # Step 9: save results to DB with final weighted score
+        # Step 9: save only qualified matches to DB with final weighted score
+        mandatory_threshold_failure_count = 0
+        inserted_qualified_match_count = 0
         for prop in ready_properties:
+            qualification = evaluate_match_qualification(prop)
+            if not qualification.qualified:
+                if prop.get("success") and prop.get("hard_gate_passed"):
+                    mandatory_threshold_failure_count += 1
+                    print(
+                        "Mandatory threshold failed for property "
+                        f"{prop.get('property_id')}: "
+                        f"{qualification.failed_mandatory_criteria}"
+                    )
+                continue
+
             score = calculate_weighted_score(prop, weights)
             prop["score"] = score
             utils.db.insert_matching_score(prop)
+            inserted_qualified_match_count += 1
+
+        print(f"Mandatory Threshold Failed: {mandatory_threshold_failure_count}")
+        print(f"Inserted Qualified Matches: {inserted_qualified_match_count}")
 
         # Step 11: Update task status to "completed" in DB
         utils.db.update_matching_task_status(task_id, "completed")
