@@ -180,22 +180,24 @@ async def run_matching_task(task: dict = None):
             )
             return prop, data
 
-        first_attempt_results = await asyncio.gather(
-            *(process_property(prop) for prop in props_with_hard_gate_results)
-        )
+        first_attempt_tasks = [
+            process_property(prop)
+            for prop in props_with_hard_gate_results
+        ]
 
-        for prop, data in first_attempt_results:
+        for completed_task in asyncio.as_completed(first_attempt_tasks):
+            prop, data = await completed_task
+
             if data is None:
                 retry_properties.append(prop)
             else:
                 ready_properties.append(data)
 
-            # Update progress in DB after each property is scored
-            await asyncio.to_thread(
-                utils.db.update_matching_task_progress_done,
-                task_id,
-                len(ready_properties),
-            )
+                await asyncio.to_thread(
+                    utils.db.update_matching_task_progress_done,
+                    task_id,
+                    len(ready_properties),
+                )
 
         # Step 7: Check for failed properties and retry if needed
         total_properties = len(properties)
@@ -250,11 +252,14 @@ async def run_matching_task(task: dict = None):
                 )
                 return data, False
 
-            retry_results = await asyncio.gather(
-                *(retry_property(prop) for prop in retry_properties)
-            )
+            retry_tasks = [
+                retry_property(prop)
+                for prop in retry_properties
+            ]
 
-            for data, failed in retry_results:
+            for completed_task in asyncio.as_completed(retry_tasks):
+                data, failed = await completed_task
+
                 if failed:
                     completely_failed_count += 1
                 else:
@@ -262,12 +267,12 @@ async def run_matching_task(task: dict = None):
 
                 ready_properties.append(data)
 
-                # Update progress in DB after each property is scored
                 await asyncio.to_thread(
                     utils.db.update_matching_task_progress_done,
                     task_id,
                     len(ready_properties),
                 )
+
         # Step 8: Optional - Print summary of results
         hard_gate_failure_count = len([
             p for p in props_with_hard_gate_results
