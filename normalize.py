@@ -54,7 +54,7 @@ async def normalize_requirements() -> dict:
     # Step 2: Create normalization agents
     location_agent = create_normalization_agent(
         name="LocationNormalizationAgent",
-        instructions=utils.prompts.LOCATION_REQUIREMENT_NORMALIZATION_PROMPT_3,
+        instructions=utils.prompts.LOCATION_REQUIREMENT_NORMALIZATION_PROMPT,
         output_type=LocationExtractionSchema,
         tools=LOCATION_TOOLS
     )

@@ -18,7 +18,7 @@ from scoring.qualification import evaluate_match_qualification
 from utils.utils import format_user_prompt, build_matching_score_data, calculate_weighted_score
 
 MAX_REPEAT_ERRORS = 3
-MATCHING_CONCURRENCY = 3
+MATCHING_CONCURRENCY = 5
 
 
 async def score_a_property(req_id: str, prop_id: str):

@@ -15,7 +15,7 @@ from scoring.scoring_tools import build_google_maps_tools
 
 load_dotenv()
 
-DEFAULT_MODEL = "x-ai/grok-4.3" #"google/gemini-3-flash-preview"  "openai/gpt-5.4-mini" "x-ai/grok-4.3"
+DEFAULT_MODEL = "google/gemini-3-flash-preview" #"google/gemini-3-flash-preview"  "openai/gpt-5.4-mini" "x-ai/grok-4.3"
 DEFAULT_REASONING = {"effort": "high"}
 
 def configure_observability() -> None:

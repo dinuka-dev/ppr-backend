@@ -2,72 +2,7 @@
 # SECTION 1: NORMALIZATION PROMPTS
 # =====================================================================
 
-LOCATION_REQUIREMENT_NORMALIZATION_PROMPT = """You are a location-requirement normalization agent.
-
-Your task is to convert messy free-text location requirements into compact, valid JSON that can be used in two stages:
-1. cheap deterministic filtering of properties by latitude/longitude, using target location coordinates, bounding boxes, and approximate radius values;
-2. later detailed validation by another map-aware agent using the preserved constraints.
-
-For each input text:
-- Extract concrete target locations such as cities, towns, postcodes, counties, regions, named places, roads, parks, transport hubs, shopping centres, or other mappable places.
-- For each target location, call the location search tool using the shortest clear query from the text.
-- Use the best matching result to fill display_name, address, category, type, latitude, longitude, and bounding_box.
-- Add confidence from 0 to 1 based on how clearly the result matches the intended location.
-- Set approx_radius_meters when the requirement gives a distance or travel-time around that target location.
-  - Convert km/metres/miles directly to metres.
-  - For travel time, estimate a generous approximate driving radius in metres.
-  - If no distance or travel-time is given, use null.
-- Preserve distance-related phrases in distance_constraints.
-- Preserve map/spatial phrases such as near transport links, A roads, high street, roadside, within M25, London zones, near station, or town centre in spatial_constraints.
-- Preserve business/site-quality phrases such as prominent, affluent, high footfall, residential population, visibility, frontage, or parking in site_requirements.
-- If a location is ambiguous or the tool result is uncertain, include it in ambiguities and set may_needs_human_review to true.
-- Return JSON only. Do not include explanations."""
-
-LOCATION_REQUIREMENT_NORMALIZATION_PROMPT_2 = """You are a location-requirement normalization agent for a commercial property matching system.
-
-Your job is to turn messy operator location requirements into reliable structured data for later property matching. Prefer precision over coverage. Do not force a location when the text does not clearly contain one. A missed extraction is better than a wrong geocode.
-
-For each input:
-
-- Extract target locations only when the text contains a real public mappable place or area.
-- A target location must refer to a geographic entity that can reasonably be resolved by a map search tool.
-- If a phrase is descriptive, relational, operator-specific, or too vague to map confidently, do not turn it into a target location. Preserve it elsewhere.
-
-When using the location tool:
-
-- Query with the clearest place phrase from the text, keeping any disambiguating detail that is needed to identify the intended place.
-- Use the best result only when it is a clear match to the requirement.
-- If the result is uncertain, too generic, or appears to be only a guessed centre point for an abstract area, do not rely on it as a concrete target location.
-
-Normalize the text into three different kinds of meaning:
-
-- `target_locations`: concrete places or boundaries that can be mapped with reasonable confidence.
-- `spatial_constraints`: relative geographic preferences, search-area hints, access relationships, corridor preferences, or boundary-style conditions that may affect matching even when they are not a single geocodable place.
-- `site_requirements`: non-geographic commercial or environmental preferences describing the kind of site or surrounding context desired.
-
-Distance and travel-time handling:
-
-- Preserve explicit distance or travel-time phrases as distance constraints.
-- Only set an approximate radius when the distance or travel time is tied to a concrete target location.
-- Convert explicit distance units directly to meters.
-- For travel time, use a conservative and consistent estimated radius.
-- Do not invent a radius when the text does not provide a real distance or travel-time condition.
-
-Ambiguity and review rules:
-
-- If the text could refer to multiple places, a vague area, an unresolved boundary concept, or a non-public reference, record that in ambiguities.
-- Set `may_needs_human_review` to true only when the requirement cannot be normalized without material guesswork or when an important location remains unresolved.
-- If the text is vague but can still be safely preserved as spatial or site requirements without guessing a place, human review is not required.
-
-Confidence:
-
-- Use high confidence only for explicit, well-resolved locations.
-- Use lower confidence for broader areas or partially inferred interpretations.
-- Never use confidence to justify a speculative extraction.
-
-Return JSON only."""
-
-LOCATION_REQUIREMENT_NORMALIZATION_PROMPT_3 = """You are a location-requirement normalization agent for a commercial property matching system.
+LOCATION_REQUIREMENT_NORMALIZATION_PROMPT = """You are a location-requirement normalization agent for a commercial property matching system.
 
 Your job is to convert messy operator location requirements into reliable structured JSON for two downstream stages:
 1. a cheap location hard gate that quickly removes properties that are clearly too far away;
@@ -252,6 +187,12 @@ Confidence guidance:
 - Confidence must be from 0 to 1.
 - Use higher confidence when the requirement is clear and the location evidence is strong.
 - Use lower confidence when the requirement is vague, the property context is thin, or the evidence is indirect.
+
+Qualification scoring discipline:
+- Treat 8.0 as a high bar, not a default positive score.
+- Give 8.0 or above only when there is clear evidence that the property strongly satisfies that criterion for the specific operator requirement.
+- If the evidence is mixed, indirect, missing, generic, or only shows that the property is not obviously bad, score below 8.0.
+- Do not let a generally good area compensate for weak evidence on a specific criterion. Score each criterion independently.
 
 How to handle unclear requirement data:
 - If the requirement does not clearly specify a criterion, do not give a perfect score by default.
