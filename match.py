@@ -44,8 +44,8 @@ async def score_a_property(req_id: str, prop_id: str):
 
             # Step 2.2: Load Tools
             tools = None
-            # if criteria == "location":
-            #     tools = build_google_maps_tools()
+            if criteria == "location":
+                tools = build_google_maps_tools()
 
             # Step 2.3: Create the scoring agent
             agent = create_scoring_agent(
