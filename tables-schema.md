@@ -1,6 +1,6 @@
 # Database Table Schemas
 
-Last verified against the live database on 2026-05-26 using the connection from `.env`.
+Last verified against the live database on 2026-07-26 using the connection from `.env`.
 
 Public tables found:
 - `matching_scores`
@@ -8,6 +8,9 @@ Public tables found:
 - `properties`
 - `properties_batches`
 - `requirements`
+
+Public views found:
+- `qualified_matching_scores`
 
 Custom domain types used in `public.matching_scores`:
 - `match_score`: `double precision` constrained to values from `0` to `10`
@@ -214,6 +217,7 @@ Triggers:
 | 41 | `detailed_scores` | `jsonb` | No | `'{}'::jsonb` |
 | 42 | `success` | `boolean` | No | `false` |
 | 43 | `score` | `double precision` | No | `0` |
+| 44 | `result_status` | `text` | No | `'qualified'::text` |
 
 Keys and relationships:
 - Primary key: `id`
@@ -221,6 +225,9 @@ Keys and relationships:
 - Foreign key: `task_id -> matching_tasks(id)` on delete `CASCADE`
 - Foreign key: `property_id -> properties(id)` on delete `CASCADE`
 - Foreign key: `requirement_id -> requirements(id)` on delete `CASCADE`
+
+Checks:
+- `result_status` must be one of `qualified`, `hard_gate_rejected`, `mandatory_criteria_rejected`, or `ai_scoring_failed`
 
 Indexes:
 - `idx_matching_scores_building_type_fit_score` on `building_type_fit_score`
@@ -241,6 +248,7 @@ Indexes:
 - `idx_matching_scores_site_footprint_fit_score` on `site_footprint_fit_score`
 - `idx_matching_scores_task_gate_passed` on `task_id, hard_gate_passed`
 - `idx_matching_scores_task_id` on `task_id`
+- `idx_matching_scores_task_result_status` on `task_id, result_status`
 - `idx_matching_scores_task_id_building_type_fit_score_desc` on `task_id, building_type_fit_score DESC`
 - `idx_matching_scores_task_id_conversion_complexity_fit_score_des` on `task_id, conversion_complexity_fit_score DESC`
 - `idx_matching_scores_task_id_current_use_fit_score_desc` on `task_id, current_use_fit_score DESC`
@@ -258,6 +266,11 @@ Indexes:
 - `idx_matching_scores_task_id_use_class_fit_score_desc` on `task_id, use_class_fit_score DESC`
 - `idx_matching_scores_transport_proximity_fit_score` on `transport_proximity_fit_score`
 - `idx_matching_scores_use_class_fit_score` on `use_class_fit_score`
+
+Qualified-only read boundary:
+- `public.qualified_matching_scores` exposes rows from `public.matching_scores` where `result_status = 'qualified'`
+- Normal Matching Task Review counts, rows, selected-property review, completed overview, and CSV export read from this view
+- Worker, audit, weight-adjustment, deletion, and integrity queries continue to use the base table when they require every persisted outcome
 
 Triggers:
 - `trg_matching_scores_set_updated_at`: `BEFORE UPDATE`, keeps `updated_at` current
