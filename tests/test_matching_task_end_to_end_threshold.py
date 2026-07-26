@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import match
-from scoring.gates import HardGateEvaluation
+from scoring.gates import GateResult, HardGateEvaluation
 
 
 SCORE_CRITERIA = [
@@ -47,29 +47,61 @@ def hard_gate_eval(property_id: str, keep: bool = True) -> HardGateEvaluation:
         operator="Aldi",
         keep=keep,
         rejected_by=[] if keep else ["status"],
-        gates=[],
+        gates=[
+            GateResult(
+                gate="status",
+                status="pass" if keep else "fail",
+                reason=(
+                    "property is available"
+                    if keep
+                    else "property is not available"
+                ),
+                details={"property_status": "available" if keep else "withdrawn"},
+            )
+        ],
     )
 
 
 def combined_scores(**overrides) -> dict:
     scores = {
         criterion: {
+            "criterion": criterion,
             "score": 8.0,
             "confidence": 0.9,
+            "reason": [f"{criterion} meets the requirement"],
+            "evidence": [f"{criterion} evidence"],
+            "unknowns": [],
         }
         for criterion in SCORE_CRITERIA
     }
-    for criterion, score in overrides.items():
-        scores[criterion]["score"] = score
+    for criterion, override in overrides.items():
+        if isinstance(override, dict):
+            scores[criterion].update(override)
+        else:
+            scores[criterion]["score"] = override
     return scores
 
 
 class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
-    async def test_fresh_task_inserts_only_qualified_matches(self):
-        properties = [property_row("qualified"), property_row("micro-fail")]
+    async def test_fresh_task_persists_all_four_result_statuses(self):
+        properties = [
+            property_row("qualified"),
+            property_row("hard-gate-fail"),
+            property_row("mandatory-fail"),
+            property_row("ai-fail"),
+        ]
         scores_by_property = {
             "qualified": combined_scores(),
-            "micro-fail": combined_scores(micro_location_fit=7.5),
+            "mandatory-fail": combined_scores(
+                micro_location_fit={
+                    "score": 7.5,
+                    "confidence": 0.55,
+                    "reason": ["Micro-location evidence is too weak"],
+                    "evidence": ["The listing gives only a broad town name"],
+                    "unknowns": ["Exact pedestrian footfall is unknown"],
+                }
+            ),
+            "ai-fail": None,
         }
 
         async def score_property(_req_id, prop_id):
@@ -80,31 +112,111 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
              patch("match.utils.db.get_requirement_by_id", return_value=requirement_row()), \
              patch("match.utils.db.update_matching_task_progress_total") as update_total, \
              patch("match.utils.db.update_matching_task_progress_done") as update_done, \
-             patch("match.utils.db.insert_matching_score") as insert_score, \
-             patch("match.evaluate_hard_gates", side_effect=lambda prop, _req: hard_gate_eval(prop["id"])), \
-             patch("match.score_a_property", new=AsyncMock(side_effect=score_property)), \
-             patch("match.calculate_weighted_score", return_value=91.0) as calculate_score:
+             patch(
+                 "match.utils.db.upsert_matching_score_rows",
+                 return_value=[101, 102, 103, 104],
+             ) as upsert_scores, \
+             patch(
+                 "match.evaluate_hard_gates",
+                 side_effect=lambda prop, _req: hard_gate_eval(
+                     prop["id"],
+                     keep=prop["id"] != "hard-gate-fail",
+                 ),
+             ), \
+             patch(
+                 "match.score_a_property",
+                 new=AsyncMock(side_effect=score_property),
+             ) as score_property_mock, \
+             patch(
+                 "match.calculate_weighted_score",
+                 side_effect=lambda row, _weights: {
+                     "qualified": 91.0,
+                     "mandatory-fail": 73.5,
+                 }[row["property_id"]],
+             ) as calculate_score:
             await match.run_matching_task(
                 {
                     "id": 10,
                     "requirement_id": "req-1",
-                    "property_ids": ["qualified", "micro-fail"],
+                    "property_ids": [
+                        "qualified",
+                        "hard-gate-fail",
+                        "mandatory-fail",
+                        "ai-fail",
+                    ],
                     "weights": {"micro_location_fit_score": 1},
                 }
             )
 
-        update_total.assert_called_once_with(10, 2)
-        self.assertEqual(update_done.call_args.args, (10, 2))
+        update_total.assert_called_once_with(10, 4)
+        self.assertEqual(update_done.call_args.args, (10, 4))
         update_status.assert_any_call(10, "running")
         update_status.assert_any_call(10, "completed")
-        calculate_score.assert_called_once()
-        insert_score.assert_called_once()
+        self.assertEqual(calculate_score.call_count, 2)
+        upsert_scores.assert_called_once()
 
-        inserted_row = insert_score.call_args.args[0]
-        self.assertEqual(inserted_row["property_id"], "qualified")
-        self.assertEqual(inserted_row["task_id"], 10)
-        self.assertEqual(inserted_row["score"], 91.0)
-        self.assertEqual(inserted_row["micro_location_fit_score"], 8.0)
+        persisted_rows = {
+            row["property_id"]: row
+            for row in upsert_scores.call_args.args[0]
+        }
+        self.assertEqual(set(persisted_rows), {
+            "qualified",
+            "hard-gate-fail",
+            "mandatory-fail",
+            "ai-fail",
+        })
+
+        qualified_row = persisted_rows["qualified"]
+        self.assertEqual(qualified_row["result_status"], "qualified")
+        self.assertEqual(qualified_row["task_id"], 10)
+        self.assertEqual(qualified_row["score"], 91.0)
+
+        hard_gate_row = persisted_rows["hard-gate-fail"]
+        self.assertEqual(hard_gate_row["result_status"], "hard_gate_rejected")
+        self.assertFalse(hard_gate_row["hard_gate_passed"])
+        self.assertEqual(hard_gate_row["hard_gate_rejected_by"], ["status"])
+        self.assertEqual(
+            hard_gate_row["hard_gates"][0],
+            {
+                "gate": "status",
+                "status": "fail",
+                "reason": "property is not available",
+                "details": {"property_status": "withdrawn"},
+            },
+        )
+
+        mandatory_row = persisted_rows["mandatory-fail"]
+        self.assertEqual(
+            mandatory_row["result_status"],
+            "mandatory_criteria_rejected",
+        )
+        self.assertEqual(mandatory_row["score"], 73.5)
+        self.assertEqual(mandatory_row["micro_location_fit_score"], 7.5)
+        self.assertEqual(
+            mandatory_row["detailed_scores"]["micro_location_fit"],
+            {
+                "criterion": "micro_location_fit",
+                "score": 7.5,
+                "confidence": 0.55,
+                "reason": ["Micro-location evidence is too weak"],
+                "evidence": ["The listing gives only a broad town name"],
+                "unknowns": ["Exact pedestrian footfall is unknown"],
+            },
+        )
+
+        ai_failed_row = persisted_rows["ai-fail"]
+        self.assertEqual(ai_failed_row["result_status"], "ai_scoring_failed")
+        self.assertTrue(ai_failed_row["hard_gate_passed"])
+        self.assertFalse(ai_failed_row["success"])
+        self.assertNotIn("error", ai_failed_row)
+        self.assertNotIn("score", ai_failed_row)
+
+        scored_property_ids = [
+            call.args[1]
+            for call in score_property_mock.await_args_list
+        ]
+        self.assertNotIn("hard-gate-fail", scored_property_ids)
+        self.assertEqual(scored_property_ids.count("ai-fail"), 2)
 
     async def test_fresh_task_completes_with_zero_qualified_matches(self):
         properties = [property_row("micro-fail"), property_row("demand-fail")]
@@ -121,10 +233,13 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
              patch("match.utils.db.get_requirement_by_id", return_value=requirement_row()), \
              patch("match.utils.db.update_matching_task_progress_total") as update_total, \
              patch("match.utils.db.update_matching_task_progress_done") as update_done, \
-             patch("match.utils.db.insert_matching_score") as insert_score, \
+             patch(
+                 "match.utils.db.upsert_matching_score_rows",
+                 return_value=[201, 202],
+             ) as upsert_scores, \
              patch("match.evaluate_hard_gates", side_effect=lambda prop, _req: hard_gate_eval(prop["id"])), \
              patch("match.score_a_property", new=AsyncMock(side_effect=score_property)), \
-             patch("match.calculate_weighted_score") as calculate_score:
+             patch("match.calculate_weighted_score", return_value=70.0) as calculate_score:
             await match.run_matching_task(
                 {
                     "id": 11,
@@ -138,8 +253,56 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_done.call_args.args, (11, 2))
         update_status.assert_any_call(11, "running")
         update_status.assert_any_call(11, "completed")
-        insert_score.assert_not_called()
-        calculate_score.assert_not_called()
+        self.assertEqual(calculate_score.call_count, 2)
+        upsert_scores.assert_called_once()
+        persisted_rows = upsert_scores.call_args.args[0]
+        self.assertEqual(len(persisted_rows), 2)
+        self.assertEqual(
+            {row["result_status"] for row in persisted_rows},
+            {"mandatory_criteria_rejected"},
+        )
+
+    async def test_task_fails_when_persisted_count_is_incomplete(self):
+        properties = [property_row("qualified")]
+
+        with patch("match.utils.db.update_matching_task_status") as update_status, \
+             patch("match.utils.db.update_matching_task_error") as update_error, \
+             patch("match.utils.db.get_properties_by_ids", return_value=properties), \
+             patch("match.utils.db.get_requirement_by_id", return_value=requirement_row()), \
+             patch("match.utils.db.update_matching_task_progress_total"), \
+             patch("match.utils.db.update_matching_task_progress_done"), \
+             patch("match.utils.db.upsert_matching_score_rows", return_value=[]), \
+             patch(
+                 "match.evaluate_hard_gates",
+                 return_value=hard_gate_eval("qualified"),
+             ), \
+             patch(
+                 "match.score_a_property",
+                 new=AsyncMock(return_value=combined_scores()),
+             ), \
+             patch("match.calculate_weighted_score", return_value=91.0):
+            await match.run_matching_task(
+                {
+                    "id": 12,
+                    "requirement_id": "req-1",
+                    "property_ids": ["qualified"],
+                    "weights": {"micro_location_fit_score": 1},
+                }
+            )
+
+        update_status.assert_any_call(12, "running")
+        update_status.assert_any_call(12, "failed")
+        self.assertFalse(
+            any(
+                status_call.args == (12, "completed")
+                for status_call in update_status.call_args_list
+            )
+        )
+        update_error.assert_called_once()
+        self.assertIn(
+            "Persisted result count does not match completed property count",
+            update_error.call_args.args[1],
+        )
 
 
 if __name__ == "__main__":

@@ -283,11 +283,14 @@ async def run_matching_task(task: dict = None):
         print(f"Hard Gates Failed: {hard_gate_failure_count}")
         print(f"Failed to Score: {ai_scoring_failure_count}")
 
-        # Step 9: save only qualified matches to DB with final weighted score
+        # Step 9: Finalize and persist one auditable result for every property
         mandatory_threshold_failure_count = 0
-        inserted_qualified_match_count = 0
+        qualified_match_count = 0
+        finalized_rows = []
         for prop in ready_properties:
             qualification = evaluate_match_qualification(prop)
+            prop["result_status"] = qualification.result_status.value
+
             if (
                 qualification.result_status
                 is MatchResultStatus.MANDATORY_CRITERIA_REJECTED
@@ -299,16 +302,36 @@ async def run_matching_task(task: dict = None):
                     f"{qualification.failed_mandatory_criteria}"
                 )
 
-            if not qualification.qualified:
-                continue
+            if qualification.qualified:
+                qualified_match_count += 1
 
-            score = calculate_weighted_score(prop, weights)
-            prop["score"] = score
-            utils.db.insert_matching_score(prop)
-            inserted_qualified_match_count += 1
+            if qualification.result_status in {
+                MatchResultStatus.QUALIFIED,
+                MatchResultStatus.MANDATORY_CRITERIA_REJECTED,
+            }:
+                prop["score"] = calculate_weighted_score(prop, weights)
+
+            finalized_rows.append(prop)
+
+        if len(finalized_rows) != total_properties:
+            raise RuntimeError(
+                "Finalized result count does not match completed property count: "
+                f"{len(finalized_rows)} != {total_properties}"
+            )
+
+        persisted_score_ids = await asyncio.to_thread(
+            utils.db.upsert_matching_score_rows,
+            finalized_rows,
+        )
+        if len(persisted_score_ids) != total_properties:
+            raise RuntimeError(
+                "Persisted result count does not match completed property count: "
+                f"{len(persisted_score_ids)} != {total_properties}"
+            )
 
         print(f"Mandatory Threshold Failed: {mandatory_threshold_failure_count}")
-        print(f"Inserted Qualified Matches: {inserted_qualified_match_count}")
+        print(f"Qualified Matches: {qualified_match_count}")
+        print(f"Persisted Matching Results: {len(persisted_score_ids)}")
 
         # Step 11: Update task status to "completed" in DB
         utils.db.update_matching_task_status(task_id, "completed")

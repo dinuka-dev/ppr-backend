@@ -978,44 +978,69 @@ def update_matching_task_error(task_id: int, error: Optional[str]) -> bool:
 # SECTION 4: MATCHING SCORES INSERTION & UPDATES
 # =====================================================================
 
-def insert_matching_score(score_data: Dict[str, Any], conn: Optional[Any] = None) -> Optional[int]:
-    """
-    Insert or update a matching score row for a single task/property pair.
+MATCHING_SCORE_WRITE_COLUMNS = (
+    "task_id",
+    "property_id",
+    "requirement_id",
+    "listing_id",
+    "full_address",
+    "website_url",
+    "success",
+    "hard_gate_passed",
+    "hard_gate_rejected_by",
+    "hard_gates",
+    "score",
+    "result_status",
+    "locality_fit_score",
+    "locality_fit_score_confidence",
+    "micro_location_fit_score",
+    "micro_location_fit_score_confidence",
+    "transport_proximity_fit_score",
+    "transport_proximity_fit_score_confidence",
+    "demand_signal_fit_score",
+    "demand_signal_fit_score_confidence",
+    "property_size_fit_score",
+    "property_size_fit_score_confidence",
+    "outside_space_fit_score",
+    "outside_space_fit_score_confidence",
+    "site_footprint_fit_score",
+    "site_footprint_fit_score_confidence",
+    "parking_space_fit_score",
+    "parking_space_fit_score_confidence",
+    "building_type_fit_score",
+    "building_type_fit_score_confidence",
+    "use_class_fit_score",
+    "use_class_fit_score_confidence",
+    "planning_restriction_fit_score",
+    "planning_restriction_fit_score_confidence",
+    "current_use_fit_score",
+    "current_use_fit_score_confidence",
+    "occupational_status_fit_score",
+    "occupational_status_fit_score_confidence",
+    "conversion_complexity_fit_score",
+    "conversion_complexity_fit_score_confidence",
+    "detailed_scores",
+)
 
-    Expected input shape:
-    {
-        "task_id": 1,
-        "property_id": "uuid",  # or "prop_id"
-        "requirement_id": "uuid",
-        "listing_id": "...",
-        "full_address": "...",
-        "website_url": "...",
-        "success": True,
-        "hard_gate_passed": True,
-        "hard_gate_rejected_by": ["size", "location"],  # or "size, location"
-        "hard_gates": [...],
-        "score": 0,
-        "locality_fit_score": 0,
-        ...
-        "detailed_scores": {...}
-    }
+MATCHING_SCORE_NUMERIC_COLUMNS = tuple(
+    column
+    for column in MATCHING_SCORE_WRITE_COLUMNS[
+        MATCHING_SCORE_WRITE_COLUMNS.index("score"):
+        MATCHING_SCORE_WRITE_COLUMNS.index("detailed_scores")
+    ]
+    if column != "result_status"
+)
 
-    Returns:
-        Optional[int]: The matching_scores bigint id.
-    """
-    if conn is None:
-        conn = db_connection()
 
+def _prepare_matching_score_row(score_data: Dict[str, Any]) -> Dict[str, Any]:
     task_id = score_data.get("task_id")
     property_id = score_data.get("property_id") or score_data.get("prop_id")
     requirement_id = score_data.get("requirement_id")
 
     if not task_id:
         raise ValueError("Missing required field: task_id")
-
     if not property_id:
         raise ValueError("Missing required field: property_id")
-
     if not requirement_id:
         raise ValueError("Missing required field: requirement_id")
 
@@ -1027,195 +1052,102 @@ def insert_matching_score(score_data: Dict[str, Any], conn: Optional[Any] = None
             if item.strip()
         ]
 
-    hard_gates = score_data.get("hard_gates") or []
-    detailed_scores = score_data.get("detailed_scores") or {}
+    result_status = score_data.get("result_status", "qualified")
+    if hasattr(result_status, "value"):
+        result_status = result_status.value
 
-    sql = """
-        INSERT INTO matching_scores (
-            task_id,
-            property_id,
-            requirement_id,
-            listing_id,
-            full_address,
-            website_url,
-            success,
-            hard_gate_passed,
-            hard_gate_rejected_by,
-            hard_gates,
-            score,
-            locality_fit_score,
-            locality_fit_score_confidence,
-            micro_location_fit_score,
-            micro_location_fit_score_confidence,
-            transport_proximity_fit_score,
-            transport_proximity_fit_score_confidence,
-            demand_signal_fit_score,
-            demand_signal_fit_score_confidence,
-            property_size_fit_score,
-            property_size_fit_score_confidence,
-            outside_space_fit_score,
-            outside_space_fit_score_confidence,
-            site_footprint_fit_score,
-            site_footprint_fit_score_confidence,
-            parking_space_fit_score,
-            parking_space_fit_score_confidence,
-            building_type_fit_score,
-            building_type_fit_score_confidence,
-            use_class_fit_score,
-            use_class_fit_score_confidence,
-            planning_restriction_fit_score,
-            planning_restriction_fit_score_confidence,
-            current_use_fit_score,
-            current_use_fit_score_confidence,
-            occupational_status_fit_score,
-            occupational_status_fit_score_confidence,
-            conversion_complexity_fit_score,
-            conversion_complexity_fit_score_confidence,
-            detailed_scores
-        )
-        VALUES (
-            %(task_id)s,
-            %(property_id)s,
-            %(requirement_id)s,
-            %(listing_id)s,
-            %(full_address)s,
-            %(website_url)s,
-            %(success)s,
-            %(hard_gate_passed)s,
-            %(hard_gate_rejected_by)s,
-            %(hard_gates)s,
-            %(score)s,
-            %(locality_fit_score)s,
-            %(locality_fit_score_confidence)s,
-            %(micro_location_fit_score)s,
-            %(micro_location_fit_score_confidence)s,
-            %(transport_proximity_fit_score)s,
-            %(transport_proximity_fit_score_confidence)s,
-            %(demand_signal_fit_score)s,
-            %(demand_signal_fit_score_confidence)s,
-            %(property_size_fit_score)s,
-            %(property_size_fit_score_confidence)s,
-            %(outside_space_fit_score)s,
-            %(outside_space_fit_score_confidence)s,
-            %(site_footprint_fit_score)s,
-            %(site_footprint_fit_score_confidence)s,
-            %(parking_space_fit_score)s,
-            %(parking_space_fit_score_confidence)s,
-            %(building_type_fit_score)s,
-            %(building_type_fit_score_confidence)s,
-            %(use_class_fit_score)s,
-            %(use_class_fit_score_confidence)s,
-            %(planning_restriction_fit_score)s,
-            %(planning_restriction_fit_score_confidence)s,
-            %(current_use_fit_score)s,
-            %(current_use_fit_score_confidence)s,
-            %(occupational_status_fit_score)s,
-            %(occupational_status_fit_score_confidence)s,
-            %(conversion_complexity_fit_score)s,
-            %(conversion_complexity_fit_score_confidence)s,
-            %(detailed_scores)s
-        )
+    values = {
+        column: score_data.get(column, 0)
+        for column in MATCHING_SCORE_NUMERIC_COLUMNS
+    }
+    values.update(
+        {
+            "task_id": task_id,
+            "property_id": property_id,
+            "requirement_id": requirement_id,
+            "listing_id": score_data.get("listing_id"),
+            "full_address": score_data.get("full_address"),
+            "website_url": score_data.get("website_url"),
+            "success": score_data.get("success", False),
+            "hard_gate_passed": score_data.get("hard_gate_passed", False),
+            "hard_gate_rejected_by": hard_gate_rejected_by,
+            "hard_gates": Json(score_data.get("hard_gates") or []),
+            "result_status": str(result_status),
+            "detailed_scores": Json(score_data.get("detailed_scores") or {}),
+        }
+    )
+    return values
+
+
+def upsert_matching_score_rows(
+    rows: List[Dict[str, Any]],
+    conn: Optional[Any] = None,
+    page_size: int = 100,
+) -> List[int]:
+    """Bulk upsert matching-score rows and return every affected row id."""
+    if not rows:
+        return []
+    if page_size <= 0:
+        raise ValueError("page_size must be greater than zero")
+
+    owns_connection = conn is None
+    if conn is None:
+        conn = db_connection()
+
+    prepared_rows = [_prepare_matching_score_row(row) for row in rows]
+    columns_sql = ", ".join(MATCHING_SCORE_WRITE_COLUMNS)
+    update_columns = [
+        column
+        for column in MATCHING_SCORE_WRITE_COLUMNS
+        if column not in {"task_id", "property_id"}
+    ]
+    update_sql = ",\n            ".join(
+        f"{column} = EXCLUDED.{column}"
+        for column in update_columns
+    )
+    sql = f"""
+        INSERT INTO matching_scores ({columns_sql})
+        VALUES %s
         ON CONFLICT (task_id, property_id)
         DO UPDATE SET
-            requirement_id = EXCLUDED.requirement_id,
-            listing_id = EXCLUDED.listing_id,
-            full_address = EXCLUDED.full_address,
-            website_url = EXCLUDED.website_url,
-            success = EXCLUDED.success,
-            hard_gate_passed = EXCLUDED.hard_gate_passed,
-            hard_gate_rejected_by = EXCLUDED.hard_gate_rejected_by,
-            hard_gates = EXCLUDED.hard_gates,
-            score = EXCLUDED.score,
-            locality_fit_score = EXCLUDED.locality_fit_score,
-            locality_fit_score_confidence = EXCLUDED.locality_fit_score_confidence,
-            micro_location_fit_score = EXCLUDED.micro_location_fit_score,
-            micro_location_fit_score_confidence = EXCLUDED.micro_location_fit_score_confidence,
-            transport_proximity_fit_score = EXCLUDED.transport_proximity_fit_score,
-            transport_proximity_fit_score_confidence = EXCLUDED.transport_proximity_fit_score_confidence,
-            demand_signal_fit_score = EXCLUDED.demand_signal_fit_score,
-            demand_signal_fit_score_confidence = EXCLUDED.demand_signal_fit_score_confidence,
-            property_size_fit_score = EXCLUDED.property_size_fit_score,
-            property_size_fit_score_confidence = EXCLUDED.property_size_fit_score_confidence,
-            outside_space_fit_score = EXCLUDED.outside_space_fit_score,
-            outside_space_fit_score_confidence = EXCLUDED.outside_space_fit_score_confidence,
-            site_footprint_fit_score = EXCLUDED.site_footprint_fit_score,
-            site_footprint_fit_score_confidence = EXCLUDED.site_footprint_fit_score_confidence,
-            parking_space_fit_score = EXCLUDED.parking_space_fit_score,
-            parking_space_fit_score_confidence = EXCLUDED.parking_space_fit_score_confidence,
-            building_type_fit_score = EXCLUDED.building_type_fit_score,
-            building_type_fit_score_confidence = EXCLUDED.building_type_fit_score_confidence,
-            use_class_fit_score = EXCLUDED.use_class_fit_score,
-            use_class_fit_score_confidence = EXCLUDED.use_class_fit_score_confidence,
-            planning_restriction_fit_score = EXCLUDED.planning_restriction_fit_score,
-            planning_restriction_fit_score_confidence = EXCLUDED.planning_restriction_fit_score_confidence,
-            current_use_fit_score = EXCLUDED.current_use_fit_score,
-            current_use_fit_score_confidence = EXCLUDED.current_use_fit_score_confidence,
-            occupational_status_fit_score = EXCLUDED.occupational_status_fit_score,
-            occupational_status_fit_score_confidence = EXCLUDED.occupational_status_fit_score_confidence,
-            conversion_complexity_fit_score = EXCLUDED.conversion_complexity_fit_score,
-            conversion_complexity_fit_score_confidence = EXCLUDED.conversion_complexity_fit_score_confidence,
-            detailed_scores = EXCLUDED.detailed_scores,
+            {update_sql},
             updated_at = now()
         RETURNING id;
     """
-
-    values = {
-        "task_id": task_id,
-        "property_id": property_id,
-        "requirement_id": requirement_id,
-        "listing_id": score_data.get("listing_id"),
-        "full_address": score_data.get("full_address"),
-        "website_url": score_data.get("website_url"),
-        "success": score_data.get("success", False),
-        "hard_gate_passed": score_data.get("hard_gate_passed", False),
-        "hard_gate_rejected_by": hard_gate_rejected_by,
-        "hard_gates": Json(hard_gates),
-        "score": score_data.get("score", 0),
-        "locality_fit_score": score_data.get("locality_fit_score", 0),
-        "locality_fit_score_confidence": score_data.get("locality_fit_score_confidence", 0),
-        "micro_location_fit_score": score_data.get("micro_location_fit_score", 0),
-        "micro_location_fit_score_confidence": score_data.get("micro_location_fit_score_confidence", 0),
-        "transport_proximity_fit_score": score_data.get("transport_proximity_fit_score", 0),
-        "transport_proximity_fit_score_confidence": score_data.get("transport_proximity_fit_score_confidence", 0),
-        "demand_signal_fit_score": score_data.get("demand_signal_fit_score", 0),
-        "demand_signal_fit_score_confidence": score_data.get("demand_signal_fit_score_confidence", 0),
-        "property_size_fit_score": score_data.get("property_size_fit_score", 0),
-        "property_size_fit_score_confidence": score_data.get("property_size_fit_score_confidence", 0),
-        "outside_space_fit_score": score_data.get("outside_space_fit_score", 0),
-        "outside_space_fit_score_confidence": score_data.get("outside_space_fit_score_confidence", 0),
-        "site_footprint_fit_score": score_data.get("site_footprint_fit_score", 0),
-        "site_footprint_fit_score_confidence": score_data.get("site_footprint_fit_score_confidence", 0),
-        "parking_space_fit_score": score_data.get("parking_space_fit_score", 0),
-        "parking_space_fit_score_confidence": score_data.get("parking_space_fit_score_confidence", 0),
-        "building_type_fit_score": score_data.get("building_type_fit_score", 0),
-        "building_type_fit_score_confidence": score_data.get("building_type_fit_score_confidence", 0),
-        "use_class_fit_score": score_data.get("use_class_fit_score", 0),
-        "use_class_fit_score_confidence": score_data.get("use_class_fit_score_confidence", 0),
-        "planning_restriction_fit_score": score_data.get("planning_restriction_fit_score", 0),
-        "planning_restriction_fit_score_confidence": score_data.get("planning_restriction_fit_score_confidence", 0),
-        "current_use_fit_score": score_data.get("current_use_fit_score", 0),
-        "current_use_fit_score_confidence": score_data.get("current_use_fit_score_confidence", 0),
-        "occupational_status_fit_score": score_data.get("occupational_status_fit_score", 0),
-        "occupational_status_fit_score_confidence": score_data.get("occupational_status_fit_score_confidence", 0),
-        "conversion_complexity_fit_score": score_data.get("conversion_complexity_fit_score", 0),
-        "conversion_complexity_fit_score_confidence": score_data.get("conversion_complexity_fit_score_confidence", 0),
-        "detailed_scores": Json(detailed_scores),
-    }
+    values = [
+        tuple(row[column] for column in MATCHING_SCORE_WRITE_COLUMNS)
+        for row in prepared_rows
+    ]
 
     try:
-        with conn.cursor() as cur:
-            cur.execute(sql, values)
-            score_id = cur.fetchone()[0]
+        with conn.cursor() as cursor:
+            returned_rows = execute_values(
+                cursor,
+                sql,
+                values,
+                page_size=page_size,
+                fetch=True,
+            )
         conn.commit()
-        return int(score_id)
+        return [int(row[0]) for row in returned_rows]
     except Exception:
         conn.rollback()
         raise
     finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+        if owns_connection:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def insert_matching_score(
+    score_data: Dict[str, Any],
+    conn: Optional[Any] = None,
+) -> Optional[int]:
+    """Insert or update one matching score row for a task/property pair."""
+    score_ids = upsert_matching_score_rows([score_data], conn=conn, page_size=1)
+    return score_ids[0] if score_ids else None
 
 def update_final_score(score_id: int, final_score: float) -> bool:
     """
