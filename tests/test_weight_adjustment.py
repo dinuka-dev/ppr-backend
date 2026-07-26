@@ -39,6 +39,9 @@ def score_row(property_id: str, **overrides) -> dict:
 
 class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
     async def test_copies_mixed_outcomes_and_only_reweights_scored_results(self):
+        self.assertFalse(hasattr(adjust, "score_a_property"))
+        self.assertFalse(hasattr(adjust, "build_google_maps_tools"))
+
         hard_gates = [
             {
                 "gate": "status",
@@ -93,17 +96,7 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
                  "adjust.utils.db.upsert_matching_score_rows",
                  return_value=[501, 502, 503, 504],
              ) as upsert_rows, \
-             patch("adjust.utils.db.update_matching_task_progress_done") as update_done, \
-             patch.object(
-                 adjust,
-                 "score_a_property",
-                 create=True,
-             ) as score_a_property, \
-             patch.object(
-                 adjust,
-                 "build_google_maps_tools",
-                 create=True,
-             ) as build_google_maps_tools:
+             patch("adjust.utils.db.update_matching_task_progress_done") as update_done:
             await adjust.run_weight_adjusted_task(
                 {
                     "id": 2,
@@ -132,9 +125,6 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("created_at", calculated_row)
             self.assertNotIn("updated_at", calculated_row)
             self.assertEqual(weights, {"micro_location_fit_score": 1})
-        score_a_property.assert_not_called()
-        build_google_maps_tools.assert_not_called()
-
         inserted_rows = upsert_rows.call_args.args[0]
         self.assertEqual(len(inserted_rows), 4)
         rows_by_property = {
@@ -176,6 +166,16 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("id", row)
             self.assertNotIn("created_at", row)
             self.assertNotIn("updated_at", row)
+        self.assertEqual(
+            {
+                (row["property_id"], row["result_status"])
+                for row in inserted_rows
+            },
+            {
+                (row["property_id"], row["result_status"])
+                for row in source_scores
+            },
+        )
 
     async def test_copies_every_row_when_source_has_zero_qualified_results(self):
         source_scores = [

@@ -1,4 +1,5 @@
 import unittest
+from collections import Counter
 from unittest.mock import AsyncMock, patch
 
 import match
@@ -159,6 +160,20 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
             row["property_id"]: row
             for row in upsert_scores.call_args.args[0]
         }
+        self.assertEqual(len(upsert_scores.call_args.args[0]), 4)
+        self.assertEqual(len(persisted_rows), 4)
+        self.assertEqual(
+            Counter(
+                row["result_status"]
+                for row in upsert_scores.call_args.args[0]
+            ),
+            {
+                "qualified": 1,
+                "hard_gate_rejected": 1,
+                "mandatory_criteria_rejected": 1,
+                "ai_scoring_failed": 1,
+            },
+        )
         self.assertEqual(set(persisted_rows), {
             "qualified",
             "hard-gate-fail",
