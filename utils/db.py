@@ -1185,49 +1185,6 @@ def update_final_score(score_id: int, final_score: float) -> bool:
             pass
 
 # =====================================================================
-# SECTION 4.1: BULK WEIGHTED SCORES UPDATES
-# =====================================================================
-
-def insert_weight_adjusted_score_rows(rows, conn=None):
-    owns_connection = conn is None
-    if conn is None:
-        conn = db_connection()
-
-    if not rows:
-        return 0
-
-    columns = list(rows[0].keys())
-    json_columns = {"hard_gates", "detailed_scores"}
-
-    values = [
-        tuple(
-            Json(row[column]) if column in json_columns and row[column] is not None else row[column]
-            for column in columns
-        )
-        for row in rows
-    ]
-
-    query = f"""
-        INSERT INTO matching_scores ({", ".join(columns)})
-        VALUES %s
-    """
-
-    try:
-        with conn.cursor() as cursor:
-            execute_values(cursor, query, values)
-        conn.commit()
-        return len(rows)
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        if owns_connection:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-# =====================================================================
 # SECTION 5: DATABASE UTILITIES & METADATA
 # =====================================================================
 
