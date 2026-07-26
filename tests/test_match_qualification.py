@@ -1,6 +1,6 @@
 import unittest
 
-from scoring.qualification import evaluate_match_qualification
+from scoring.qualification import MatchResultStatus, evaluate_match_qualification
 
 
 MANDATORY_SCORE_FIELDS = {
@@ -23,9 +23,21 @@ def qualified_score_row() -> dict:
 
 
 class MatchQualificationTests(unittest.TestCase):
+    def test_result_status_contract_contains_exactly_four_values(self):
+        self.assertEqual(
+            {status.value for status in MatchResultStatus},
+            {
+                "qualified",
+                "hard_gate_rejected",
+                "mandatory_criteria_rejected",
+                "ai_scoring_failed",
+            },
+        )
+
     def test_scores_at_threshold_qualify(self):
         result = evaluate_match_qualification(qualified_score_row())
 
+        self.assertIs(result.result_status, MatchResultStatus.QUALIFIED)
         self.assertTrue(result.qualified)
         self.assertEqual(result.failed_mandatory_criteria, [])
 
@@ -37,6 +49,10 @@ class MatchQualificationTests(unittest.TestCase):
 
                 result = evaluate_match_qualification(row)
 
+                self.assertIs(
+                    result.result_status,
+                    MatchResultStatus.MANDATORY_CRITERIA_REJECTED,
+                )
                 self.assertFalse(result.qualified)
                 self.assertEqual(result.failed_mandatory_criteria, [criterion])
 
@@ -47,6 +63,10 @@ class MatchQualificationTests(unittest.TestCase):
 
         result = evaluate_match_qualification(row)
 
+        self.assertIs(
+            result.result_status,
+            MatchResultStatus.MANDATORY_CRITERIA_REJECTED,
+        )
         self.assertFalse(result.qualified)
         self.assertEqual(result.failed_mandatory_criteria, ["micro_location", "demand"])
 
@@ -57,6 +77,7 @@ class MatchQualificationTests(unittest.TestCase):
 
         result = evaluate_match_qualification(row)
 
+        self.assertIs(result.result_status, MatchResultStatus.QUALIFIED)
         self.assertTrue(result.qualified)
         self.assertEqual(result.failed_mandatory_criteria, [])
 
@@ -66,6 +87,25 @@ class MatchQualificationTests(unittest.TestCase):
 
         result = evaluate_match_qualification(row)
 
+        self.assertIs(
+            result.result_status,
+            MatchResultStatus.HARD_GATE_REJECTED,
+        )
+        self.assertFalse(result.qualified)
+        self.assertEqual(result.failed_mandatory_criteria, [])
+
+    def test_hard_gate_rejection_takes_precedence_over_ai_scoring_failure(self):
+        row = qualified_score_row()
+        row["hard_gate_passed"] = False
+        row["success"] = False
+        row["micro_location_fit_score"] = 7.0
+
+        result = evaluate_match_qualification(row)
+
+        self.assertIs(
+            result.result_status,
+            MatchResultStatus.HARD_GATE_REJECTED,
+        )
         self.assertFalse(result.qualified)
         self.assertEqual(result.failed_mandatory_criteria, [])
 
@@ -75,6 +115,25 @@ class MatchQualificationTests(unittest.TestCase):
 
         result = evaluate_match_qualification(row)
 
+        self.assertIs(
+            result.result_status,
+            MatchResultStatus.AI_SCORING_FAILED,
+        )
+        self.assertFalse(result.qualified)
+        self.assertEqual(result.failed_mandatory_criteria, [])
+
+    def test_ai_scoring_failure_takes_precedence_over_mandatory_criteria(self):
+        row = qualified_score_row()
+        row["success"] = False
+        row["micro_location_fit_score"] = 7.0
+        row["demand_signal_fit_score"] = None
+
+        result = evaluate_match_qualification(row)
+
+        self.assertIs(
+            result.result_status,
+            MatchResultStatus.AI_SCORING_FAILED,
+        )
         self.assertFalse(result.qualified)
         self.assertEqual(result.failed_mandatory_criteria, [])
 

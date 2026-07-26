@@ -14,7 +14,7 @@ from agents import create_scoring_agent, configure_observability
 from utils.prompts import SCORE_PROMPTS
 from scoring.scoring_schemas import OUTPUT_SCHEMAS
 from scoring.scoring_tools import build_google_maps_tools
-from scoring.qualification import evaluate_match_qualification
+from scoring.qualification import MatchResultStatus, evaluate_match_qualification
 from utils.utils import format_user_prompt, build_matching_score_data, calculate_weighted_score
 
 MAX_REPEAT_ERRORS = 3
@@ -288,14 +288,18 @@ async def run_matching_task(task: dict = None):
         inserted_qualified_match_count = 0
         for prop in ready_properties:
             qualification = evaluate_match_qualification(prop)
+            if (
+                qualification.result_status
+                is MatchResultStatus.MANDATORY_CRITERIA_REJECTED
+            ):
+                mandatory_threshold_failure_count += 1
+                print(
+                    "Mandatory threshold failed for property "
+                    f"{prop.get('property_id')}: "
+                    f"{qualification.failed_mandatory_criteria}"
+                )
+
             if not qualification.qualified:
-                if prop.get("success") and prop.get("hard_gate_passed"):
-                    mandatory_threshold_failure_count += 1
-                    print(
-                        "Mandatory threshold failed for property "
-                        f"{prop.get('property_id')}: "
-                        f"{qualification.failed_mandatory_criteria}"
-                    )
                 continue
 
             score = calculate_weighted_score(prop, weights)
@@ -328,4 +332,3 @@ async def matching():
 if __name__ == "__main__":
     configure_observability()
     asyncio.run(matching())
-

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 
@@ -13,10 +14,21 @@ MANDATORY_MATCH_SCORE_FIELDS = {
 }
 
 
+class MatchResultStatus(StrEnum):
+    QUALIFIED = "qualified"
+    HARD_GATE_REJECTED = "hard_gate_rejected"
+    MANDATORY_CRITERIA_REJECTED = "mandatory_criteria_rejected"
+    AI_SCORING_FAILED = "ai_scoring_failed"
+
+
 @dataclass(frozen=True)
 class MatchQualification:
-    qualified: bool
+    result_status: MatchResultStatus
     failed_mandatory_criteria: list[str]
+
+    @property
+    def qualified(self) -> bool:
+        return self.result_status is MatchResultStatus.QUALIFIED
 
 
 def get_failed_mandatory_criteria(
@@ -42,14 +54,18 @@ def evaluate_match_qualification(
     score_row: dict[str, Any],
     threshold: float = MANDATORY_MATCH_THRESHOLD,
 ) -> MatchQualification:
-    if not score_row.get("success"):
-        return MatchQualification(False, [])
-
     if not score_row.get("hard_gate_passed"):
-        return MatchQualification(False, [])
+        return MatchQualification(MatchResultStatus.HARD_GATE_REJECTED, [])
+
+    if not score_row.get("success"):
+        return MatchQualification(MatchResultStatus.AI_SCORING_FAILED, [])
 
     failed_mandatory_criteria = get_failed_mandatory_criteria(score_row, threshold)
     return MatchQualification(
-        qualified=len(failed_mandatory_criteria) == 0,
+        result_status=(
+            MatchResultStatus.MANDATORY_CRITERIA_REJECTED
+            if failed_mandatory_criteria
+            else MatchResultStatus.QUALIFIED
+        ),
         failed_mandatory_criteria=failed_mandatory_criteria,
     )
