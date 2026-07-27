@@ -375,6 +375,7 @@ def insert_requirement(requirement_data: Dict[str, Any]) -> Optional[str]:
         "normalized": True,  # Optional, defaults to True for this normalized insert path
         "normalized_location": {...},
         "normalized_size_and_use": {...},
+        "suggested_matching_configuration": {...},  # Optional
         "raw_data": {...}
     }
 
@@ -387,6 +388,9 @@ def insert_requirement(requirement_data: Dict[str, Any]) -> Optional[str]:
     raw_data = requirement_data.get("raw_data") or {}
     normalized_location = requirement_data.get("normalized_location") or {}
     normalized_size_and_use = requirement_data.get("normalized_size_and_use") or {}
+    suggested_matching_configuration = requirement_data.get(
+        "suggested_matching_configuration"
+    )
 
     size_data = normalized_size_and_use.get("size") or {}
     outdoor_space_data = normalized_size_and_use.get("outdoor_space") or {}
@@ -444,7 +448,8 @@ def insert_requirement(requirement_data: Dict[str, Any]) -> Optional[str]:
             excluded_use_classes,
             raw_data,
             normalized_location,
-            normalized_size_and_use
+            normalized_size_and_use,
+            suggested_matching_configuration
         )
         VALUES (
             %(normalized)s,
@@ -466,7 +471,8 @@ def insert_requirement(requirement_data: Dict[str, Any]) -> Optional[str]:
             %(excluded_use_classes)s,
             %(raw_data)s,
             %(normalized_location)s,
-            %(normalized_size_and_use)s
+            %(normalized_size_and_use)s,
+            %(suggested_matching_configuration)s
         )
         RETURNING id;
     """
@@ -492,6 +498,11 @@ def insert_requirement(requirement_data: Dict[str, Any]) -> Optional[str]:
         "raw_data": Json(raw_data),
         "normalized_location": Json(normalized_location),
         "normalized_size_and_use": Json(normalized_size_and_use),
+        "suggested_matching_configuration": (
+            Json(suggested_matching_configuration)
+            if suggested_matching_configuration is not None
+            else None
+        ),
     }
 
     try:
@@ -520,7 +531,12 @@ def update_requirement(requirement_id: str, update_data: Dict[str, Any]) -> bool
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 """
-                SELECT normalized, raw_data, normalized_location, normalized_size_and_use
+                SELECT
+                    normalized,
+                    raw_data,
+                    normalized_location,
+                    normalized_size_and_use,
+                    suggested_matching_configuration
                 FROM requirements
                 WHERE id = %s;
                 """,
@@ -541,6 +557,15 @@ def update_requirement(requirement_id: str, update_data: Dict[str, Any]) -> bool
             normalized_size_and_use = update_data.get("normalized_size_and_use")
             if normalized_size_and_use is None:
                 normalized_size_and_use = existing_row.get("normalized_size_and_use") or {}
+
+            if "suggested_matching_configuration" in update_data:
+                suggested_matching_configuration = update_data[
+                    "suggested_matching_configuration"
+                ]
+            else:
+                suggested_matching_configuration = existing_row.get(
+                    "suggested_matching_configuration"
+                )
 
             if "normalized" in update_data:
                 normalized = update_data["normalized"]
@@ -589,6 +614,7 @@ def update_requirement(requirement_id: str, update_data: Dict[str, Any]) -> bool
                     excluded_use_classes = %(excluded_use_classes)s,
                     normalized_location = %(normalized_location)s,
                     normalized_size_and_use = %(normalized_size_and_use)s,
+                    suggested_matching_configuration = %(suggested_matching_configuration)s,
                     updated_at = now()
                 WHERE id = %(requirement_id)s
                 RETURNING id;
@@ -611,6 +637,11 @@ def update_requirement(requirement_id: str, update_data: Dict[str, Any]) -> bool
                 "excluded_use_classes": excluded_use_classes,
                 "normalized_location": Json(normalized_location),
                 "normalized_size_and_use": Json(normalized_size_and_use),
+                "suggested_matching_configuration": (
+                    Json(suggested_matching_configuration)
+                    if suggested_matching_configuration is not None
+                    else None
+                ),
             }
 
             cur.execute(sql, values)

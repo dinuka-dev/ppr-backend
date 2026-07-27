@@ -111,6 +111,11 @@ Triggers:
 | 21 | `created_at` | `timestamp with time zone` | No | `now()` |
 | 22 | `updated_at` | `timestamp with time zone` | No | `now()` |
 | 23 | `normalized` | `boolean` | No | `false` |
+| 24 | `suggested_matching_configuration` | `jsonb` | Yes | - |
+
+`suggested_matching_configuration` stores the complete fourteen-criterion
+configuration proposed while normalizing a requirement. It remains `NULL` for
+newly imported requirements until configuration generation succeeds.
 
 Keys and relationships:
 - Primary key: `id`

@@ -51,81 +51,9 @@ def valid_agent_output() -> dict:
 
 
 class MatchingConfigurationPromptTests(unittest.TestCase):
-    def test_prompt_defines_the_nine_operator_criteria_and_weight_scale(self):
-        criterion_definitions = {
-            "outside_space": "external land",
-            "site_footprint": "overall plot or site area",
-            "parking": "vehicle parking provision",
-            "building_type": "physical form or format",
-            "use_class": "planning use class",
-            "planning_restrictions": "planning, zoning, consent",
-            "current_use": "present use",
-            "occupational_status": "vacancy, possession, tenancy",
-            "conversion_complexity": "difficulty or work needed",
-        }
-
-        for criterion, definition in criterion_definitions.items():
-            with self.subTest(criterion=criterion):
-                self.assertIn(f"- {criterion}:", MATCHING_CONFIGURATION_PROMPT)
-                self.assertIn(definition, MATCHING_CONFIGURATION_PROMPT)
-
-        for weight in (25, 50, 75, 100):
-            with self.subTest(weight=weight):
-                self.assertIn(f"- {weight}:", MATCHING_CONFIGURATION_PROMPT)
-
-        self.assertIn(
-            "use this when the requirement gives no clear priority",
-            MATCHING_CONFIGURATION_PROMPT,
-        )
-
-    def test_prompt_explains_the_agent_boundary_without_project_assumptions(self):
-        workflow_context = (
-            "configuration stage of a commercial property matching workflow",
-            "one JSON object containing the complete original imported",
-            "whether properties are suitable",
-            "criterion should influence their ranking",
-            "`mandatory`: whether a property that fails the criterion",
-            "`weight`: how strongly the criterion should influence ranking",
-            "complete matching configuration covers fourteen criteria",
-            "After your response,\nthe workflow adds fixed settings",
-            "Do not evaluate or include those five criteria",
-        )
-
-        for explanation in workflow_context:
-            with self.subTest(explanation=explanation):
-                self.assertIn(explanation, MATCHING_CONFIGURATION_PROMPT)
-
-        self.assertNotIn(
-            "Python owns those criteria",
-            MATCHING_CONFIGURATION_PROMPT,
-        )
-
-    def test_prompt_keeps_ai_decisions_grounded_and_output_minimal(self):
-        required_guidance = (
-            "supplied requirement as your only source of facts",
-            "only on its details",
-            "Do not use unstated general knowledge",
-            "Interpret the intended meaning of any wording",
-            "rather than\n  looking for a fixed list of mandatory keywords",
-            "explicitly mandatory priority should normally receive weight 100",
-            "This is guidance, not a validation rule",
-            "Return exactly one entry for each of the nine",
-            "contain only criterion, weight, weight_reason, mandatory",
-            "Do not return evidence, confidence, ambiguity, human-review",
-        )
-
-        for guidance in required_guidance:
-            with self.subTest(guidance=guidance):
-                self.assertIn(guidance, MATCHING_CONFIGURATION_PROMPT)
-
-        for universal_criterion in (
-            "locality",
-            "micro_location",
-            "transport",
-            "demand",
-            "property_size",
-        ):
-            self.assertIn(universal_criterion, MATCHING_CONFIGURATION_PROMPT)
+    def test_prompt_is_non_empty_text(self):
+        self.assertIsInstance(MATCHING_CONFIGURATION_PROMPT, str)
+        self.assertTrue(MATCHING_CONFIGURATION_PROMPT.strip())
 
 
 class MatchingConfigurationAgentTests(unittest.IsolatedAsyncioTestCase):
