@@ -555,6 +555,10 @@ def calculate_weighted_score(prop_dict: dict[str, Any], weights: dict[str, float
 
     weighted_total = sum(score_dict[key] * weights[key] for key in weights)
     total_weight = sum(weights.values())
+    if total_weight <= 0:
+        raise ValueError(
+            "At least one ranking weight must be greater than zero."
+        )
 
     final_score = (weighted_total / total_weight) * 10
     final_score = round(final_score, 2)

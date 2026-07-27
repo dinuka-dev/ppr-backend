@@ -1,7 +1,8 @@
 import unittest
 from unittest.mock import call, patch
 
-import adjust
+import configuration_adjustment
+from matching_criteria import ALL_CRITERIA, CRITERION_SCORE_FIELDS, UNIVERSAL_CRITERIA
 from scoring.qualification import MatchResultStatus
 
 
@@ -37,10 +38,29 @@ def score_row(property_id: str, **overrides) -> dict:
     return row
 
 
-class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
+def approved_configuration(weighted_criterion: str) -> dict:
+    return {
+        "version": 1,
+        "criteria": [
+            {
+                "criterion": criterion,
+                "weight": 1 if criterion == weighted_criterion else 0,
+                "mandatory": criterion in UNIVERSAL_CRITERIA,
+                "mandatory_threshold": (
+                    8.0 if criterion in UNIVERSAL_CRITERIA else None
+                ),
+            }
+            for criterion in ALL_CRITERIA
+        ],
+    }
+
+
+class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
     async def test_copies_mixed_outcomes_and_only_reweights_scored_results(self):
-        self.assertFalse(hasattr(adjust, "score_a_property"))
-        self.assertFalse(hasattr(adjust, "build_google_maps_tools"))
+        self.assertFalse(hasattr(configuration_adjustment, "score_a_property"))
+        self.assertFalse(
+            hasattr(configuration_adjustment, "build_google_maps_tools")
+        )
 
         hard_gates = [
             {
@@ -85,23 +105,25 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             ),
         ]
 
-        with patch("adjust.get_matching_scores_by_task_id", return_value=source_scores), \
+        with patch("configuration_adjustment.get_matching_scores_by_task_id", return_value=source_scores), \
              patch(
-                 "adjust.calculate_weighted_score",
+                 "configuration_adjustment.calculate_weighted_score",
                  side_effect=[91.5, 72.25],
              ) as calculate_score, \
-             patch("adjust.utils.db.update_matching_task_status") as update_status, \
-             patch("adjust.utils.db.update_matching_task_progress_total") as update_total, \
+             patch("configuration_adjustment.utils.db.update_matching_task_status") as update_status, \
+             patch("configuration_adjustment.utils.db.update_matching_task_progress_total") as update_total, \
              patch(
-                 "adjust.utils.db.upsert_matching_score_rows",
+                 "configuration_adjustment.utils.db.upsert_matching_score_rows",
                  return_value=[501, 502, 503, 504],
              ) as upsert_rows, \
-             patch("adjust.utils.db.update_matching_task_progress_done") as update_done:
-            await adjust.run_weight_adjusted_task(
+             patch("configuration_adjustment.utils.db.update_matching_task_progress_done") as update_done:
+            await configuration_adjustment.run_configuration_adjusted_task(
                 {
                     "id": 2,
                     "source_task_id": 1,
-                    "weights": {"micro_location_fit_score": 1},
+                    "approved_matching_configuration": (
+                        approved_configuration("micro_location")
+                    ),
                 }
             )
 
@@ -124,7 +146,15 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("id", calculated_row)
             self.assertNotIn("created_at", calculated_row)
             self.assertNotIn("updated_at", calculated_row)
-            self.assertEqual(weights, {"micro_location_fit_score": 1})
+            self.assertEqual(
+                weights,
+                {
+                    score_field: (
+                        1 if criterion == "micro_location" else 0
+                    )
+                    for criterion, score_field in CRITERION_SCORE_FIELDS.items()
+                },
+            )
         inserted_rows = upsert_rows.call_args.args[0]
         self.assertEqual(len(inserted_rows), 4)
         rows_by_property = {
@@ -198,23 +228,25 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             ),
         ]
 
-        with patch("adjust.get_matching_scores_by_task_id", return_value=source_scores), \
+        with patch("configuration_adjustment.get_matching_scores_by_task_id", return_value=source_scores), \
              patch(
-                 "adjust.calculate_weighted_score",
+                 "configuration_adjustment.calculate_weighted_score",
                  return_value=68.0,
              ) as calculate_score, \
-             patch("adjust.utils.db.update_matching_task_status") as update_status, \
-             patch("adjust.utils.db.update_matching_task_progress_total") as update_total, \
+             patch("configuration_adjustment.utils.db.update_matching_task_status") as update_status, \
+             patch("configuration_adjustment.utils.db.update_matching_task_progress_total") as update_total, \
              patch(
-                 "adjust.utils.db.upsert_matching_score_rows",
+                 "configuration_adjustment.utils.db.upsert_matching_score_rows",
                  return_value=[601, 602, 603],
              ) as upsert_rows, \
-             patch("adjust.utils.db.update_matching_task_progress_done") as update_done:
-            await adjust.run_weight_adjusted_task(
+             patch("configuration_adjustment.utils.db.update_matching_task_progress_done") as update_done:
+            await configuration_adjustment.run_configuration_adjusted_task(
                 {
                     "id": 2,
                     "source_task_id": 1,
-                    "weights": {"demand_signal_fit_score": 1},
+                    "approved_matching_configuration": (
+                        approved_configuration("demand")
+                    ),
                 }
             )
 
@@ -229,21 +261,23 @@ class WeightAdjustmentTests(unittest.IsolatedAsyncioTestCase):
     async def test_marks_task_failed_when_not_every_source_result_is_persisted(self):
         source_scores = [score_row("qualified-1")]
 
-        with patch("adjust.get_matching_scores_by_task_id", return_value=source_scores), \
-             patch("adjust.calculate_weighted_score", return_value=90.0), \
-             patch("adjust.utils.db.update_matching_task_status") as update_status, \
-             patch("adjust.utils.db.update_matching_task_progress_total"), \
+        with patch("configuration_adjustment.get_matching_scores_by_task_id", return_value=source_scores), \
+             patch("configuration_adjustment.calculate_weighted_score", return_value=90.0), \
+             patch("configuration_adjustment.utils.db.update_matching_task_status") as update_status, \
+             patch("configuration_adjustment.utils.db.update_matching_task_progress_total"), \
              patch(
-                 "adjust.utils.db.upsert_matching_score_rows",
+                 "configuration_adjustment.utils.db.upsert_matching_score_rows",
                  return_value=[],
              ), \
-             patch("adjust.utils.db.update_matching_task_progress_done") as update_done, \
-             patch("adjust.utils.db.update_matching_task_error") as update_error:
-            await adjust.run_weight_adjusted_task(
+             patch("configuration_adjustment.utils.db.update_matching_task_progress_done") as update_done, \
+             patch("configuration_adjustment.utils.db.update_matching_task_error") as update_error:
+            await configuration_adjustment.run_configuration_adjusted_task(
                 {
                     "id": 2,
                     "source_task_id": 1,
-                    "weights": {"micro_location_fit_score": 1},
+                    "approved_matching_configuration": (
+                        approved_configuration("micro_location")
+                    ),
                 }
             )
 

@@ -8,7 +8,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from matching_criteria import ALL_CRITERIA, CriterionName
+from matching_criteria import ALL_CRITERIA, CRITERION_SCORE_FIELDS, CriterionName
 
 
 APPROVED_MATCHING_CONFIGURATION_VERSION = 1
@@ -155,3 +155,23 @@ class ApprovedMatchingConfiguration(BaseModel):
                 "at least one criterion weight must be greater than zero"
             )
         return self
+
+
+def parse_approved_matching_configuration(
+    value: Any,
+) -> ApprovedMatchingConfiguration:
+    """Validate one untrusted persisted or API configuration value."""
+
+    return ApprovedMatchingConfiguration.model_validate(value)
+
+
+def get_score_field_weights(
+    configuration: ApprovedMatchingConfiguration,
+) -> dict[str, int]:
+    """Map one validated snapshot to the score columns used for ranking."""
+
+    weights: dict[str, int] = {}
+    for criterion in configuration.criteria:
+        score_field = CRITERION_SCORE_FIELDS[criterion.criterion]
+        weights[score_field] = criterion.weight
+    return weights

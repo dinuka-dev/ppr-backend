@@ -3,8 +3,11 @@ from copy import deepcopy
 
 from pydantic import ValidationError
 
-from approved_matching_configuration import ApprovedMatchingConfiguration
-from matching_criteria import ALL_CRITERIA
+from approved_matching_configuration import (
+    ApprovedMatchingConfiguration,
+    get_score_field_weights,
+)
+from matching_criteria import ALL_CRITERIA, CRITERION_SCORE_FIELDS
 
 
 def valid_approved_configuration() -> dict:
@@ -162,6 +165,18 @@ class ApprovedMatchingConfigurationTests(unittest.TestCase):
         criterion_entry(data, "locality")["weight_reason"] = "AI reason"
 
         self.assert_invalid(data, "Extra inputs are not permitted")
+
+    def test_ranking_weights_are_derived_at_the_score_field_boundary(self):
+        data = valid_approved_configuration()
+        criterion_entry(data, "locality")["weight"] = 73
+        criterion_entry(data, "property_size")["weight"] = 21
+        configuration = ApprovedMatchingConfiguration.model_validate(data)
+
+        weights = get_score_field_weights(configuration)
+
+        self.assertEqual(set(weights), set(CRITERION_SCORE_FIELDS.values()))
+        self.assertEqual(weights["locality_fit_score"], 73)
+        self.assertEqual(weights["property_size_fit_score"], 21)
 
     def assert_invalid(self, data: dict, *messages: str) -> None:
         with self.assertRaises(ValidationError) as error:

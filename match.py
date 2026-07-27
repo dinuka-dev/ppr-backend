@@ -10,6 +10,10 @@ from scoring.gates import (
 )
 
 import utils.db
+from approved_matching_configuration import (
+    get_score_field_weights,
+    parse_approved_matching_configuration,
+)
 from agents import create_scoring_agent, configure_observability
 from utils.prompts import SCORE_PROMPTS
 from scoring.scoring_schemas import OUTPUT_SCHEMAS
@@ -103,7 +107,6 @@ async def run_matching_task(task: dict = None):
     task_id = task.get("id", None)
     req_id = task.get("requirement_id", None)
     property_ids = task.get("property_ids", [])
-    weights = task.get("weights", {})
     semaphore = asyncio.Semaphore(MATCHING_CONCURRENCY)
 
     # Step 1: Update task status to "running" in DB
@@ -116,7 +119,11 @@ async def run_matching_task(task: dict = None):
         print("No property IDs provided for matching.")
         return
 
-    try:    
+    try:
+        approved_configuration = parse_approved_matching_configuration(
+            task.get("approved_matching_configuration")
+        )
+        score_field_weights = get_score_field_weights(approved_configuration)
         properties = utils.db.get_properties_by_ids(property_ids)
         requirement = utils.db.get_requirement_by_id(req_id)
         await asyncio.to_thread(
@@ -309,7 +316,10 @@ async def run_matching_task(task: dict = None):
                 MatchResultStatus.QUALIFIED,
                 MatchResultStatus.MANDATORY_CRITERIA_REJECTED,
             }:
-                prop["score"] = calculate_weighted_score(prop, weights)
+                prop["score"] = calculate_weighted_score(
+                    prop,
+                    score_field_weights,
+                )
 
             finalized_rows.append(prop)
 

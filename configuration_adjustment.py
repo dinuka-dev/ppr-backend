@@ -1,22 +1,26 @@
 import asyncio
 
 import utils.db
+from approved_matching_configuration import (
+    get_score_field_weights,
+    parse_approved_matching_configuration,
+)
 from scoring.qualification import MatchResultStatus
 from utils.utils import calculate_weighted_score, get_matching_scores_by_task_id
 
 
-REWEIGHTABLE_RESULT_STATUSES = {
+RERANKABLE_RESULT_STATUSES = {
     MatchResultStatus.QUALIFIED.value,
     MatchResultStatus.MANDATORY_CRITERIA_REJECTED.value,
 }
 
 
-def build_weight_adjusted_score_row(
+def build_configuration_adjusted_score_row(
     score_row: dict,
-    new_weights: dict,
+    score_field_weights: dict[str, int],
     task_id: int,
 ) -> dict:
-    """Copy one stored result into a weights-adjusted task."""
+    """Copy and rerank one stored result for a configuration-adjusted task."""
     new_row = dict(score_row)
     new_row.pop("id", None)
     new_row.pop("created_at", None)
@@ -28,24 +32,34 @@ def build_weight_adjusted_score_row(
         result_status = result_status.value
     new_row["result_status"] = result_status
 
-    if result_status in REWEIGHTABLE_RESULT_STATUSES:
-        new_row["score"] = calculate_weighted_score(new_row, new_weights)
+    if result_status in RERANKABLE_RESULT_STATUSES:
+        new_row["score"] = calculate_weighted_score(
+            new_row,
+            score_field_weights,
+        )
 
     return new_row
 
 
-async def run_weight_adjusted_task(task: dict) -> None:
+async def run_configuration_adjusted_task(task: dict) -> None:
     task_id = task["id"]
     try:
         utils.db.update_matching_task_status(task_id, "running")
-        new_weights = task["weights"]
+        approved_configuration = parse_approved_matching_configuration(
+            task.get("approved_matching_configuration")
+        )
+        score_field_weights = get_score_field_weights(approved_configuration)
         source_task_id = task["source_task_id"]
         source_scores = get_matching_scores_by_task_id(source_task_id)
         source_result_count = len(source_scores)
         utils.db.update_matching_task_progress_total(task_id, source_result_count)
 
         processed_rows = [
-            build_weight_adjusted_score_row(score_row, new_weights, task_id)
+            build_configuration_adjusted_score_row(
+                score_row,
+                score_field_weights,
+                task_id,
+            )
             for score_row in source_scores
         ]
         print(f"Source Results: {source_result_count}")
@@ -73,19 +87,19 @@ async def run_weight_adjusted_task(task: dict) -> None:
         utils.db.update_matching_task_error(task_id, str(e))
 
 
-async def weight_adjustment() -> None:
+async def configuration_adjustment() -> None:
     pending_tasks = utils.db.get_matching_tasks_by_status(
         "pending",
-        task_type="weights_adjusted",
+        task_type="configuration_adjusted",
     )
-    print(f"Found {len(pending_tasks)} pending weight adjustment tasks.")
+    print(f"Found {len(pending_tasks)} pending configuration adjustment tasks.")
     if not pending_tasks:
-        print("No pending weight adjustment tasks found. Exiting.")
+        print("No pending configuration adjustment tasks found. Exiting.")
         return
 
     task = pending_tasks[0]
-    await run_weight_adjusted_task(task)
+    await run_configuration_adjusted_task(task)
 
 
 if __name__ == "__main__":
-    asyncio.run(weight_adjustment())
+    asyncio.run(configuration_adjustment())

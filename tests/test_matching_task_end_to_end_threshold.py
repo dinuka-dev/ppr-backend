@@ -1,8 +1,9 @@
 import unittest
 from collections import Counter
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import match
+from matching_criteria import ALL_CRITERIA, UNIVERSAL_CRITERIA
 from scoring.gates import GateResult, HardGateEvaluation
 
 
@@ -22,6 +23,22 @@ SCORE_CRITERIA = [
     "occupational_status_fit",
     "conversion_complexity_fit",
 ]
+
+def approved_configuration(weighted_criterion: str = "micro_location") -> dict:
+    return {
+        "version": 1,
+        "criteria": [
+            {
+                "criterion": criterion,
+                "weight": 1 if criterion == weighted_criterion else 0,
+                "mandatory": criterion in UNIVERSAL_CRITERIA,
+                "mandatory_threshold": (
+                    8.0 if criterion in UNIVERSAL_CRITERIA else None
+                ),
+            }
+            for criterion in ALL_CRITERIA
+        ],
+    }
 
 
 def property_row(property_id: str) -> dict:
@@ -84,6 +101,39 @@ def combined_scores(**overrides) -> dict:
 
 
 class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fresh_task_fails_before_scoring_with_malformed_configuration(
+        self,
+    ):
+        with patch(
+            "match.utils.db.update_matching_task_status"
+        ) as update_status, patch(
+            "match.utils.db.update_matching_task_error"
+        ) as update_error, patch(
+            "match.utils.db.get_properties_by_ids"
+        ) as get_properties:
+            await match.run_matching_task(
+                {
+                    "id": 9,
+                    "requirement_id": "req-1",
+                    "property_ids": ["prop-1"],
+                    "approved_matching_configuration": {
+                        "version": 1,
+                        "criteria": [],
+                    },
+                }
+            )
+
+        update_status.assert_has_calls([
+            call(9, "running"),
+            call(9, "failed"),
+        ])
+        get_properties.assert_not_called()
+        update_error.assert_called_once()
+        self.assertIn(
+            "invalid approved criterion coverage",
+            update_error.call_args.args[1],
+        )
+
     async def test_fresh_task_persists_all_four_result_statuses(self):
         properties = [
             property_row("qualified"),
@@ -145,7 +195,7 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
                         "mandatory-fail",
                         "ai-fail",
                     ],
-                    "weights": {"micro_location_fit_score": 1},
+                    "approved_matching_configuration": approved_configuration(),
                 }
             )
 
@@ -260,7 +310,7 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
                     "id": 11,
                     "requirement_id": "req-1",
                     "property_ids": ["micro-fail", "demand-fail"],
-                    "weights": {"micro_location_fit_score": 1},
+                    "approved_matching_configuration": approved_configuration(),
                 }
             )
 
@@ -301,7 +351,7 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
                     "id": 12,
                     "requirement_id": "req-1",
                     "property_ids": ["qualified"],
-                    "weights": {"micro_location_fit_score": 1},
+                    "approved_matching_configuration": approved_configuration(),
                 }
             )
 

@@ -4,7 +4,7 @@ This guide explains the complete requirement-normalization workflow from the
 raw imported requirement to the one atomic PostgreSQL update. It describes the
 current backend behaviour; the generated configuration is stored for later
 use, but this workflow does not change matching, ranking, matching-task,
-weight-adjustment, or frontend behaviour.
+configuration adjustment, or frontend behaviour.
 
 ## The short version
 

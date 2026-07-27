@@ -6,7 +6,7 @@ AI-powered property-to-requirement matching backend.
 
 - **Normalization** - Standardizes raw property data and buyer requirements
 - **Matching** - Scores properties against requirements using AI agents across criteria groups (location, building & space, planning & legal, others)
-- **Weight Adjustment** - Tunes scoring weights over time
+- **Configuration Adjustment** - Re-ranks stored scores with an approved matching configuration
 
 ## Setup
 
@@ -35,7 +35,7 @@ GOOGLE_MAPS_API_KEY=
 uv run python main.py
 ```
 
-Runs all four jobs continuously on a loop: normalize requirements, normalize properties, matching, and weight adjustment.
+Runs all four jobs continuously on a loop: normalize requirements, normalize properties, matching, and configuration adjustment.
 
 For a full beginner-readable explanation of the three sequential requirement
 normalization calls, strict configuration validation, deterministic merge,

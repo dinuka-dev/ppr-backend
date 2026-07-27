@@ -2,7 +2,7 @@ import asyncio
 import inspect
 from datetime import datetime
 from match import matching
-from adjust import weight_adjustment
+from configuration_adjustment import configuration_adjustment
 from normalize import normalize_requirements, normalize_properties
 from agents import configure_observability
 
@@ -29,7 +29,7 @@ async def run_every_after_finish(name, func, delay_seconds=120):
 async def main():
     jobs = [
         ("matching_job", matching),
-        ("weight_adjustment_job", weight_adjustment),
+        ("configuration_adjustment_job", configuration_adjustment),
         ("normalize_requirements_job", normalize_requirements),
         ("normalize_properties_job", normalize_properties)
     ]

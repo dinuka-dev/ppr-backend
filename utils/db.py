@@ -12,6 +12,10 @@ from dotenv import load_dotenv
 import psycopg2
 from psycopg2.extras import Json, RealDictCursor, register_uuid, execute_values
 
+from approved_matching_configuration import (
+    parse_approved_matching_configuration,
+)
+
 # Load environment variables from .env
 load_dotenv()
 
@@ -671,7 +675,10 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
         "name": "...",  # Optional, DB trigger can auto-generate it
         "requirement_id": "...",
         "property_ids": ["uuid-1", "uuid-2"],
-        "weights": {...},
+        "approved_matching_configuration": {
+            "version": 1,
+            "criteria": [...],
+        },
         "status": "pending|running|completed|failed|cancelled",
         "progress_done": 5,
         "progress_total": 500,
@@ -686,7 +693,9 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
 
     requirement_id = task_data.get("requirement_id")
     property_ids = task_data.get("property_ids") or []
-    weights = task_data.get("weights") or {}
+    approved_matching_configuration = task_data.get(
+        "approved_matching_configuration"
+    )
     name = task_data.get("name")
     status = task_data.get("status", "pending")
     notes = task_data.get("notes")
@@ -697,6 +706,13 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
 
     if not requirement_id:
         raise ValueError("Missing required field: requirement_id")
+    if approved_matching_configuration is None:
+        raise ValueError(
+            "Missing required field: approved_matching_configuration"
+        )
+    approved_matching_configuration = parse_approved_matching_configuration(
+        approved_matching_configuration
+    ).model_dump(mode="json")
 
     if progress_total is None:
         progress_total = len(property_ids)
@@ -706,7 +722,7 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
             name,
             requirement_id,
             property_ids,
-            weights,
+            approved_matching_configuration,
             status,
             progress_done,
             progress_total,
@@ -717,7 +733,7 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
             %(name)s,
             %(requirement_id)s,
             %(property_ids)s::uuid[],
-            %(weights)s,
+            %(approved_matching_configuration)s,
             %(status)s,
             %(progress_done)s,
             %(progress_total)s,
@@ -731,7 +747,9 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
         "name": name,
         "requirement_id": requirement_id,
         "property_ids": property_ids,
-        "weights": Json(weights),
+        "approved_matching_configuration": Json(
+            approved_matching_configuration
+        ),
         "status": status,
         "progress_done": progress_done,
         "progress_total": progress_total,
@@ -758,15 +776,17 @@ def insert_matching_task(task_data: Dict[str, Any]) -> Optional[int]:
 def create_matching_task(
     requirement_id: str,
     property_ids: list[str],
+    approved_matching_configuration: dict[str, Any],
     name: Optional[str] = None,
     status: Optional[str] = "pending"
 ) -> Optional[int]:
     """
-    Create a matching task with the minimum required inputs.
+    Create a matching task with a complete approved configuration.
 
     Args:
         requirement_id: Requirement UUID.
         property_ids: List of property UUIDs.
+        approved_matching_configuration: Valid versioned task snapshot.
         name: Optional task name. If omitted, the DB trigger generates it.
         status: Optional task status. Defaults to "pending".
 
@@ -780,12 +800,16 @@ def create_matching_task(
 
     if property_ids is None:
         raise ValueError("Missing required field: property_ids")
+    approved_matching_configuration = parse_approved_matching_configuration(
+        approved_matching_configuration
+    ).model_dump(mode="json")
 
     sql = """
         INSERT INTO matching_tasks (
             name,
             requirement_id,
             property_ids,
+            approved_matching_configuration,
             status,
             progress_done,
             progress_total
@@ -794,6 +818,7 @@ def create_matching_task(
             %(name)s,
             %(requirement_id)s,
             %(property_ids)s::uuid[],
+            %(approved_matching_configuration)s,
             %(status)s,
             0,
             %(progress_total)s
@@ -805,6 +830,9 @@ def create_matching_task(
         "name": name,
         "requirement_id": requirement_id,
         "property_ids": property_ids,
+        "approved_matching_configuration": Json(
+            approved_matching_configuration
+        ),
         "status": status,
         "progress_total": len(property_ids),
     }
@@ -1412,7 +1440,7 @@ def get_matching_tasks_by_status(status: str, task_type: Optional[str] = "normal
 
     Args:
         status: Status string to filter by (e.g. "pending", "running", "completed").
-        task_type: Optional string to filter by task type (e.g. "normal", "weights_adjusted"). Defaults to "normal".
+        task_type: Optional string to filter by task type (e.g. "normal", "configuration_adjusted"). Defaults to "normal".
 
     Returns:
         List[dict]: List of matching task records with the given status.

@@ -144,7 +144,7 @@ Triggers:
 | 5 | `name` | `text` | No | - |
 | 6 | `requirement_id` | `uuid` | No | - |
 | 7 | `property_ids` | `uuid[]` | No | `'{}'::uuid[]` |
-| 8 | `weights` | `jsonb` | No | `'{}'::jsonb` |
+| 8 | `approved_matching_configuration` | `jsonb` | No | - |
 | 9 | `status` | `text` | No | `'pending'::text` |
 | 10 | `progress_done` | `integer` | No | `0` |
 | 11 | `progress_total` | `integer` | No | `0` |
@@ -164,6 +164,12 @@ Checks:
 - `progress_done >= 0`
 - `progress_total >= 0`
 - `progress_done <= progress_total` when `progress_total != 0`
+- `task_type` must be one of `normal` or `configuration_adjusted`
+
+Approved matching configuration:
+- A versioned task-owned JSON snapshot containing exactly the fourteen canonical criteria.
+- Version 1 entries store only `criterion`, `weight`, `mandatory`, and `mandatory_threshold`.
+- This snapshot is the sole task-level source for ranking weights; the former `weights` column was removed without backfill while the table was empty.
 
 Indexes:
 - `idx_matching_tasks_created_at` on `created_at DESC`
@@ -275,7 +281,7 @@ Indexes:
 Qualified-only read boundary:
 - `public.qualified_matching_scores` exposes rows from `public.matching_scores` where `result_status = 'qualified'`
 - Normal Matching Task Review counts, rows, selected-property review, completed overview, and CSV export read from this view
-- Worker, audit, weight-adjustment, deletion, and integrity queries continue to use the base table when they require every persisted outcome
+- Worker, audit, configuration-adjustment, deletion, and integrity queries continue to use the base table when they require every persisted outcome
 
 Triggers:
 - `trg_matching_scores_set_updated_at`: `BEFORE UPDATE`, keeps `updated_at` current
