@@ -37,6 +37,48 @@ uv run python main.py
 
 Runs all four jobs continuously on a loop: normalize requirements, normalize properties, matching, and weight adjustment.
 
+### Inspect one matching configuration in memory
+
+The matching-configuration generator can be called without inserting or
+updating a PostgreSQL requirement. Set `OPENROUTER_API_KEY`, replace the sample
+dictionary with one complete imported requirement, and run:
+
+```bash
+uv run python - <<'PY'
+import asyncio
+
+from normalization.matching_configuration_agent import (
+    create_matching_configuration_agent,
+    generate_matching_configuration,
+)
+
+raw_requirement = {
+    "operator": "Example operator",
+    "location": "Bristol",
+    "size": "8,000 to 12,000 sq ft",
+    "parking_spaces": "At least 20 spaces are essential",
+    "building_type": "A detached building is preferred",
+}
+
+
+async def main():
+    agent = create_matching_configuration_agent()
+    configuration = await generate_matching_configuration(
+        raw_requirement,
+        agent,
+    )
+    print(configuration.model_dump_json(indent=2))
+
+
+asyncio.run(main())
+PY
+```
+
+This makes one AI request using only the complete `raw_requirement` dictionary,
+validates the nine operator-specific suggestions, adds the five Python-owned
+universal criteria, and prints the complete fourteen-criterion configuration.
+It performs no database operation.
+
 ## Dokploy deployment
 
 This project is a background worker, not an HTTP API. Deploy it as a Dockerfile application without a domain, exposed port, or HTTP health check.
