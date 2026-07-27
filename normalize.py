@@ -4,11 +4,28 @@ import asyncio
 
 from agents import configure_observability, create_normalization_agent
 from pydantic_ai import Agent
-from pydantic_ai.models import ModelSettings
-from normalization.normalization_schema import LocationExtractionSchema, SizeAndUseExtractionSchema
+from normalization.matching_configuration_agent import (
+    create_matching_configuration_agent,
+    generate_matching_configuration,
+)
+from normalization.normalization_schema import (
+    LocationExtractionSchema,
+    SizeAndUseExtractionSchema,
+)
 from normalization.normalization_tools import LOCATION_TOOLS
-from utils.utils import format_raw_fields, normalize_property_trans_type, normalize_property_address, normalize_property_source_and_url, property_geocoding
-from utils.db import get_requirements_for_normalization, get_properties_for_normalization, update_requirement, update_property
+from utils.db import (
+    get_properties_for_normalization,
+    get_requirements_for_normalization,
+    update_property,
+    update_requirement,
+)
+from utils.utils import (
+    format_raw_fields,
+    normalize_property_address,
+    normalize_property_source_and_url,
+    normalize_property_trans_type,
+    property_geocoding,
+)
 import utils.prompts
 
 MAX_REPEAT_ERRORS = 3
@@ -18,24 +35,47 @@ MAX_REPEAT_ERRORS = 3
 # REQUIREMENT NORMALIZATION
 # ==============================================================================
 
-async def process_a_requirement(raw_data: dict, location_agent: Agent, size_and_use_agent: Agent) -> dict:
-    # Step 1: Prepare the user prompt for location extraction
-    location_user_prompt = format_raw_fields(raw_data, fields=["location"], formatting_method=1)
-    size_and_use_user_prompt = format_raw_fields(raw_data, fields=["size", "outdoor_space", "parking_spaces", "use_class", "planning_restriction_minimum_requirement"], formatting_method=1)
+async def process_a_requirement(
+    raw_data: dict,
+    location_agent: Agent,
+    size_and_use_agent: Agent,
+    configuration_agent: Agent,
+) -> dict:
+    """Build one complete normalized requirement without writing to the database."""
 
-    # Step 2: Run the location normalization agent
+    location_user_prompt = format_raw_fields(
+        raw_data,
+        fields=["location"],
+        formatting_method=1,
+    )
+    size_and_use_user_prompt = format_raw_fields(
+        raw_data,
+        fields=[
+            "size",
+            "outdoor_space",
+            "parking_spaces",
+            "use_class",
+            "planning_restriction_minimum_requirement",
+        ],
+        formatting_method=1,
+    )
+
     location = await location_agent.run(location_user_prompt)
     size_and_use = await size_and_use_agent.run(size_and_use_user_prompt)
+    configuration = await generate_matching_configuration(
+        raw_data,
+        configuration_agent,
+    )
 
-    # Step 3: Combine results into a single normalized output
-    normalized_output = {
+    return {
         "normalized": True,
         "raw_data": raw_data,
         "normalized_location": location.output.model_dump() if location else None,
-        "normalized_size_and_use": size_and_use.output.model_dump() if size_and_use else None
+        "normalized_size_and_use": (
+            size_and_use.output.model_dump() if size_and_use else None
+        ),
+        "suggested_matching_configuration": configuration.model_dump(mode="json"),
     }
-
-    return normalized_output
 
 
 async def normalize_requirements() -> dict:
@@ -64,6 +104,7 @@ async def normalize_requirements() -> dict:
         instructions=utils.prompts.SIZE_AND_USE_NORMALIZATION_PROMPT,
         output_type=SizeAndUseExtractionSchema
     )
+    configuration_agent = create_matching_configuration_agent()
     print("Normalization agents created successfully.")
 
     # Step 3: Process each requirement
@@ -73,11 +114,26 @@ async def normalize_requirements() -> dict:
         raw_data = requirements[0]["raw_data"]
         print(raw_data)
         try:
-            normalized_data = await process_a_requirement(raw_data, location_agent, size_and_use_agent)
+            normalized_data = await process_a_requirement(
+                raw_data,
+                location_agent,
+                size_and_use_agent,
+                configuration_agent,
+            )
             
             # update database
-            print(f"Updating requirement ID {requirements[0]['id']} with operator: {requirements[0]["operator"]}")
-            update_requirement(requirement_id=requirements[0]["id"], update_data=normalized_data)
+            print(
+                f"Updating requirement ID {requirements[0]['id']} "
+                f"with operator: {requirements[0]['operator']}"
+            )
+            updated = update_requirement(
+                requirement_id=requirements[0]["id"],
+                update_data=normalized_data,
+            )
+            if not updated:
+                raise RuntimeError(
+                    f"Requirement {requirements[0]['id']} was not updated"
+                )
             requirements.pop(0)
             normalized_count += 1
         except Exception as e:
