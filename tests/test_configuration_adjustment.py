@@ -38,7 +38,11 @@ def score_row(property_id: str, **overrides) -> dict:
     return row
 
 
-def approved_configuration(weighted_criterion: str) -> dict:
+def approved_configuration(
+    weighted_criterion: str,
+    mandatory_thresholds: dict[str, float] | None = None,
+) -> dict:
+    threshold_overrides = mandatory_thresholds or {}
     return {
         "version": 1,
         "criteria": [
@@ -47,7 +51,9 @@ def approved_configuration(weighted_criterion: str) -> dict:
                 "weight": 1 if criterion == weighted_criterion else 0,
                 "mandatory": criterion in UNIVERSAL_CRITERIA,
                 "mandatory_threshold": (
-                    8.0 if criterion in UNIVERSAL_CRITERIA else None
+                    threshold_overrides.get(criterion, 8.0)
+                    if criterion in UNIVERSAL_CRITERIA
+                    else None
                 ),
             }
             for criterion in ALL_CRITERIA
@@ -56,7 +62,7 @@ def approved_configuration(weighted_criterion: str) -> dict:
 
 
 class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
-    async def test_copies_mixed_outcomes_and_only_reweights_scored_results(self):
+    async def test_requalifies_reranks_and_preserves_non_scoring_outcomes(self):
         self.assertFalse(hasattr(configuration_adjustment, "score_a_property"))
         self.assertFalse(
             hasattr(configuration_adjustment, "build_google_maps_tools")
@@ -71,7 +77,10 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             }
         ]
         source_scores = [
-            score_row("qualified-1"),
+            score_row(
+                "previously-qualified",
+                demand_signal_fit_score=8.0,
+            ),
             score_row(
                 "hard-gate-failed",
                 hard_gate_passed=False,
@@ -87,6 +96,7 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
                     MatchResultStatus.MANDATORY_CRITERIA_REJECTED.value
                 ),
                 micro_location_fit_score=7.5,
+                demand_signal_fit_score=9.0,
                 detailed_scores={
                     "micro_location_fit": {
                         "score": 7.5,
@@ -108,7 +118,7 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
         with patch("configuration_adjustment.get_matching_scores_by_task_id", return_value=source_scores), \
              patch(
                  "configuration_adjustment.calculate_weighted_score",
-                 side_effect=[91.5, 72.25],
+                 wraps=configuration_adjustment.calculate_weighted_score,
              ) as calculate_score, \
              patch("configuration_adjustment.utils.db.update_matching_task_status") as update_status, \
              patch("configuration_adjustment.utils.db.update_matching_task_progress_total") as update_total, \
@@ -122,7 +132,13 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
                     "id": 2,
                     "source_task_id": 1,
                     "approved_matching_configuration": (
-                        approved_configuration("micro_location")
+                        approved_configuration(
+                            "micro_location",
+                            mandatory_thresholds={
+                                "micro_location": 7.0,
+                                "demand": 8.5,
+                            },
+                        )
                     ),
                 }
             )
@@ -138,7 +154,7 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
                 score_call.args[0]["property_id"]
                 for score_call in calculate_score.call_args_list
             ],
-            ["qualified-1", "mandatory-failed"],
+            ["previously-qualified", "mandatory-failed"],
         )
         for score_call in calculate_score.call_args_list:
             calculated_row, weights = score_call.args
@@ -167,16 +183,16 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
                 for property_id, row in rows_by_property.items()
             },
             {
-                "qualified-1": MatchResultStatus.QUALIFIED.value,
-                "hard-gate-failed": MatchResultStatus.HARD_GATE_REJECTED.value,
-                "mandatory-failed": (
+                "previously-qualified": (
                     MatchResultStatus.MANDATORY_CRITERIA_REJECTED.value
                 ),
+                "hard-gate-failed": MatchResultStatus.HARD_GATE_REJECTED.value,
+                "mandatory-failed": MatchResultStatus.QUALIFIED.value,
                 "ai-failed": MatchResultStatus.AI_SCORING_FAILED.value,
             },
         )
-        self.assertEqual(rows_by_property["qualified-1"]["score"], 91.5)
-        self.assertEqual(rows_by_property["mandatory-failed"]["score"], 72.25)
+        self.assertEqual(rows_by_property["previously-qualified"]["score"], 80.0)
+        self.assertEqual(rows_by_property["mandatory-failed"]["score"], 75.0)
         self.assertEqual(rows_by_property["hard-gate-failed"]["score"], 0)
         self.assertEqual(rows_by_property["ai-failed"]["score"], 0)
         self.assertEqual(
@@ -196,16 +212,6 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("id", row)
             self.assertNotIn("created_at", row)
             self.assertNotIn("updated_at", row)
-        self.assertEqual(
-            {
-                (row["property_id"], row["result_status"])
-                for row in inserted_rows
-            },
-            {
-                (row["property_id"], row["result_status"])
-                for row in source_scores
-            },
-        )
 
     async def test_copies_every_row_when_source_has_zero_qualified_results(self):
         source_scores = [
@@ -290,6 +296,37 @@ class ConfigurationAdjustmentTests(unittest.IsolatedAsyncioTestCase):
         update_error.assert_called_once_with(
             2,
             "Persisted result count does not match source result count: 0 != 1",
+        )
+
+    async def test_rejects_a_malformed_stored_configuration_before_copying_scores(
+        self,
+    ):
+        with patch(
+            "configuration_adjustment.get_matching_scores_by_task_id"
+        ) as get_source_scores, patch(
+            "configuration_adjustment.utils.db.update_matching_task_status"
+        ) as update_status, patch(
+            "configuration_adjustment.utils.db.upsert_matching_score_rows"
+        ) as upsert_rows, patch(
+            "configuration_adjustment.utils.db.update_matching_task_error"
+        ) as update_error:
+            await configuration_adjustment.run_configuration_adjusted_task(
+                {
+                    "id": 2,
+                    "source_task_id": 1,
+                    "approved_matching_configuration": "not-an-object",
+                }
+            )
+
+        get_source_scores.assert_not_called()
+        upsert_rows.assert_not_called()
+        update_status.assert_has_calls([
+            call(2, "running"),
+            call(2, "failed"),
+        ])
+        self.assertIn(
+            "ApprovedMatchingConfiguration",
+            update_error.call_args.args[1],
         )
 
 

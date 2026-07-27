@@ -2,25 +2,34 @@ import asyncio
 
 import utils.db
 from approved_matching_configuration import (
+    ApprovedMatchingConfiguration,
     get_score_field_weights,
     parse_approved_matching_configuration,
 )
-from scoring.qualification import MatchResultStatus
+from scoring.qualification import (
+    MatchResultStatus,
+    evaluate_match_qualification,
+)
 from utils.utils import calculate_weighted_score, get_matching_scores_by_task_id
 
 
-RERANKABLE_RESULT_STATUSES = {
+REEVALUATABLE_RESULT_STATUSES = {
     MatchResultStatus.QUALIFIED.value,
     MatchResultStatus.MANDATORY_CRITERIA_REJECTED.value,
+}
+PRESERVED_RESULT_STATUSES = {
+    MatchResultStatus.HARD_GATE_REJECTED.value,
+    MatchResultStatus.AI_SCORING_FAILED.value,
 }
 
 
 def build_configuration_adjusted_score_row(
     score_row: dict,
+    approved_configuration: ApprovedMatchingConfiguration,
     score_field_weights: dict[str, int],
     task_id: int,
 ) -> dict:
-    """Copy and rerank one stored result for a configuration-adjusted task."""
+    """Copy, requalify, and rerank one stored result for an adjusted task."""
     new_row = dict(score_row)
     new_row.pop("id", None)
     new_row.pop("created_at", None)
@@ -32,11 +41,33 @@ def build_configuration_adjusted_score_row(
         result_status = result_status.value
     new_row["result_status"] = result_status
 
-    if result_status in RERANKABLE_RESULT_STATUSES:
-        new_row["score"] = calculate_weighted_score(
-            new_row,
-            score_field_weights,
+    if result_status in PRESERVED_RESULT_STATUSES:
+        return new_row
+
+    if result_status not in REEVALUATABLE_RESULT_STATUSES:
+        raise ValueError(
+            "Stored source result has unsupported status: "
+            f"{result_status!r}"
         )
+
+    qualification = evaluate_match_qualification(
+        new_row,
+        approved_configuration,
+    )
+    if qualification.result_status not in {
+        MatchResultStatus.QUALIFIED,
+        MatchResultStatus.MANDATORY_CRITERIA_REJECTED,
+    }:
+        raise ValueError(
+            "Stored source result marked as eligible does not contain "
+            "valid scoring evidence."
+        )
+
+    new_row["result_status"] = qualification.result_status.value
+    new_row["score"] = calculate_weighted_score(
+        new_row,
+        score_field_weights,
+    )
 
     return new_row
 
@@ -57,6 +88,7 @@ async def run_configuration_adjusted_task(task: dict) -> None:
         processed_rows = [
             build_configuration_adjusted_score_row(
                 score_row,
+                approved_configuration,
                 score_field_weights,
                 task_id,
             )
