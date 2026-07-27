@@ -8,23 +8,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from matching_criteria import ALL_CRITERIA, UNIVERSAL_CRITERIA, CriterionName
 
-CriterionName = Literal[
-    "locality",
-    "micro_location",
-    "transport",
-    "demand",
-    "property_size",
-    "outside_space",
-    "site_footprint",
-    "parking",
-    "building_type",
-    "use_class",
-    "planning_restrictions",
-    "current_use",
-    "occupational_status",
-    "conversion_complexity",
-]
 
 OperatorSpecificCriterionName = Literal[
     "outside_space",
@@ -47,14 +32,6 @@ UNIVERSAL_WEIGHT_REASON = (
     "Universal mandatory criteria always have maximum ranking influence."
 )
 
-UNIVERSAL_CRITERIA: tuple[CriterionName, ...] = (
-    "locality",
-    "micro_location",
-    "transport",
-    "demand",
-    "property_size",
-)
-
 OPERATOR_SPECIFIC_CRITERIA: tuple[OperatorSpecificCriterionName, ...] = (
     "outside_space",
     "site_footprint",
@@ -65,11 +42,6 @@ OPERATOR_SPECIFIC_CRITERIA: tuple[OperatorSpecificCriterionName, ...] = (
     "current_use",
     "occupational_status",
     "conversion_complexity",
-)
-
-ALL_CRITERIA: tuple[CriterionName, ...] = (
-    *UNIVERSAL_CRITERIA,
-    *OPERATOR_SPECIFIC_CRITERIA,
 )
 
 UNIVERSAL_MANDATORY_REASONS: dict[CriterionName, str] = {

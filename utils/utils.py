@@ -3,6 +3,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from matching_criteria import CRITERION_SCORE_FIELDS
 from utils.gmap import extract_location
 from utils.db import get_matching_scores_by_task_id, update_final_score
 
@@ -548,20 +549,8 @@ def calculate_weighted_score(prop_dict: dict[str, Any], weights: dict[str, float
     """
     
     score_dict = {
-        "locality_fit_score": prop_dict.get("locality_fit_score", 0),
-        "micro_location_fit_score": prop_dict.get("micro_location_fit_score", 0),
-        "transport_proximity_fit_score": prop_dict.get("transport_proximity_fit_score", 0),
-        "demand_signal_fit_score": prop_dict.get("demand_signal_fit_score", 0),
-        "property_size_fit_score": prop_dict.get("property_size_fit_score", 0),
-        "outside_space_fit_score": prop_dict.get("outside_space_fit_score", 0),
-        "site_footprint_fit_score": prop_dict.get("site_footprint_fit_score", 0),
-        "parking_space_fit_score": prop_dict.get("parking_space_fit_score", 0),
-        "building_type_fit_score": prop_dict.get("building_type_fit_score", 0),
-        "use_class_fit_score": prop_dict.get("use_class_fit_score", 0),
-        "planning_restriction_fit_score": prop_dict.get("planning_restriction_fit_score", 0),
-        "current_use_fit_score": prop_dict.get("current_use_fit_score", 0),
-        "occupational_status_fit_score": prop_dict.get("occupational_status_fit_score", 0),
-        "conversion_complexity_fit_score": prop_dict.get("conversion_complexity_fit_score", 0)
+        score_field: prop_dict.get(score_field, 0)
+        for score_field in CRITERION_SCORE_FIELDS.values()
     }
 
     weighted_total = sum(score_dict[key] * weights[key] for key in weights)

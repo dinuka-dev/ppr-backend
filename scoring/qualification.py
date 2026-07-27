@@ -2,15 +2,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from matching_criteria import CRITERION_SCORE_FIELDS, UNIVERSAL_CRITERIA
 
 MANDATORY_MATCH_THRESHOLD = 8.0
 
 MANDATORY_MATCH_SCORE_FIELDS = {
-    "locality": "locality_fit_score",
-    "micro_location": "micro_location_fit_score",
-    "transport_links": "transport_proximity_fit_score",
-    "demand": "demand_signal_fit_score",
-    "size": "property_size_fit_score",
+    criterion: CRITERION_SCORE_FIELDS[criterion]
+    for criterion in UNIVERSAL_CRITERIA
 }
 
 
