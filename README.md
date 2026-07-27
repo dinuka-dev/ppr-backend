@@ -37,6 +37,11 @@ uv run python main.py
 
 Runs all four jobs continuously on a loop: normalize requirements, normalize properties, matching, and weight adjustment.
 
+For a full beginner-readable explanation of the three sequential requirement
+normalization calls, strict configuration validation, deterministic merge,
+stored JSON, transactional write, and failure path, see
+[Requirement normalization and matching configuration](docs/requirement-normalization-workflow.md).
+
 ### Inspect one matching configuration in memory
 
 The matching-configuration generator can be called without inserting or
@@ -78,6 +83,23 @@ This makes one AI request using only the complete `raw_requirement` dictionary,
 validates the nine operator-specific suggestions, adds the five Python-owned
 universal criteria, and prints the complete fourteen-criterion configuration.
 It performs no database operation.
+
+### Run the complete live-AI normalization smoke proof
+
+To exercise all three sequential agents with the three acceptance scenarios
+without reading or writing PostgreSQL:
+
+```bash
+smoke_output="$(mktemp -d)"
+uv run python scripts/smoke_requirement_normalization.py \
+  --output-dir "$smoke_output"
+```
+
+The command prints and optionally saves the normalized location, normalized
+size/use result, nine AI suggestions, final fourteen-entry configuration, call
+order, and checks. See the
+[workflow guide](docs/requirement-normalization-workflow.md#running-the-live-smoke-proof-safely)
+for the scenario definitions and safety details.
 
 ## Dokploy deployment
 

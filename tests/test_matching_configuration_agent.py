@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from pydantic import ValidationError
+from pydantic_ai import NativeOutput
 
 from normalization.matching_configuration import (
     ALL_CRITERIA,
@@ -12,8 +13,10 @@ from normalization.matching_configuration import (
     MatchingConfigurationSuggestions,
 )
 from normalization.matching_configuration_agent import (
+    MatchingConfigurationAgentOutput,
     create_matching_configuration_agent,
     generate_matching_configuration,
+    prepare_suggestions_for_strict_validation,
     serialize_raw_requirement,
 )
 from utils.prompts import MATCHING_CONFIGURATION_PROMPT
@@ -50,10 +53,30 @@ def valid_agent_output() -> dict:
     return {"criteria": criteria}
 
 
+def valid_provider_output() -> MatchingConfigurationAgentOutput:
+    output = valid_agent_output()
+    for entry in output["criteria"]:
+        entry["weight"] = str(entry["weight"])
+        if entry["mandatory_reason"] is None:
+            entry["mandatory_reason"] = "null"
+    return MatchingConfigurationAgentOutput.model_validate(output)
+
+
 class MatchingConfigurationPromptTests(unittest.TestCase):
     def test_prompt_is_non_empty_text(self):
         self.assertIsInstance(MATCHING_CONFIGURATION_PROMPT, str)
         self.assertTrue(MATCHING_CONFIGURATION_PROMPT.strip())
+
+    def test_prompt_states_the_strict_json_types(self):
+        self.assertIn(
+            'JSON strings "25",',
+            MATCHING_CONFIGURATION_PROMPT,
+        )
+        self.assertIn("mandatory as a JSON boolean", MATCHING_CONFIGURATION_PROMPT)
+        self.assertIn(
+            'provider-compatible string "null"',
+            MATCHING_CONFIGURATION_PROMPT,
+        )
 
 
 class MatchingConfigurationAgentTests(unittest.IsolatedAsyncioTestCase):
@@ -68,11 +91,45 @@ class MatchingConfigurationAgentTests(unittest.IsolatedAsyncioTestCase):
             agent = create_matching_configuration_agent()
 
         self.assertIs(agent, sentinel_agent)
-        create_agent.assert_called_once_with(
-            name="MatchingConfigurationAgent",
-            instructions=MATCHING_CONFIGURATION_PROMPT,
-            output_type=MatchingConfigurationSuggestions,
+        create_agent.assert_called_once()
+        factory_arguments = create_agent.call_args.kwargs
+        self.assertEqual(
+            factory_arguments["name"],
+            "MatchingConfigurationAgent",
         )
+        self.assertEqual(
+            factory_arguments["instructions"],
+            MATCHING_CONFIGURATION_PROMPT,
+        )
+        native_output = factory_arguments["output_type"]
+        self.assertIsInstance(native_output, NativeOutput)
+        self.assertIs(
+            native_output.outputs,
+            MatchingConfigurationAgentOutput,
+        )
+
+    def test_provider_weight_strings_are_converted_before_strict_validation(self):
+        provider_output = valid_provider_output()
+
+        prepared = prepare_suggestions_for_strict_validation(provider_output)
+        validated = MatchingConfigurationSuggestions.model_validate(prepared)
+
+        self.assertTrue(
+            all(type(entry.weight) is int for entry in validated.criteria)
+        )
+        self.assertTrue(
+            all(
+                entry.mandatory or entry.mandatory_reason is None
+                for entry in validated.criteria
+            )
+        )
+
+    def test_untyped_string_weight_input_remains_strictly_rejected(self):
+        untyped_output = valid_agent_output()
+        untyped_output["criteria"][0]["weight"] = "50"
+
+        with self.assertRaises(ValidationError):
+            MatchingConfigurationSuggestions.model_validate(untyped_output)
 
     def test_serialization_preserves_the_complete_original_requirement(self):
         raw_requirement = {
@@ -136,6 +193,22 @@ class MatchingConfigurationAgentTests(unittest.IsolatedAsyncioTestCase):
                 entry.source == "universal_mandatory"
                 for entry in universal_entries
             )
+        )
+
+    async def test_generation_converts_live_provider_output_then_merges(self):
+        configuration_agent = AsyncMock()
+        configuration_agent.run.return_value = SimpleNamespace(
+            output=valid_provider_output()
+        )
+
+        configuration = await generate_matching_configuration(
+            {"operator": "Example operator"},
+            configuration_agent,
+        )
+
+        self.assertEqual(len(configuration.criteria), 14)
+        self.assertTrue(
+            all(type(entry.weight) is int for entry in configuration.criteria)
         )
 
     async def test_invalid_mocked_ai_output_fails_before_a_merge_is_returned(self):

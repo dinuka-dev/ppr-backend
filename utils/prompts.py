@@ -152,6 +152,13 @@ Output rules:
 - Return exactly one entry for each of the nine operator-specific criteria.
 - Every entry must contain only criterion, weight, weight_reason, mandatory,
   and mandatory_reason.
+- Return weight as exactly one of the provider-compatible JSON strings "25",
+  "50", "75", or "100". Python converts this wire value to an integer before
+  strict domain validation and storage.
+- Return mandatory as a JSON boolean. Return mandatory_reason as a reason
+  string when mandatory is true or the exact provider-compatible string "null"
+  when mandatory is false. Python converts that sentinel to JSON null before
+  strict domain validation and storage.
 - Keep each supplied reason short and specific to the requirement.
 """.strip()
 
