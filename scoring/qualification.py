@@ -2,14 +2,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from matching_criteria import CRITERION_SCORE_FIELDS, UNIVERSAL_CRITERIA
-
-MANDATORY_MATCH_THRESHOLD = 8.0
-
-MANDATORY_MATCH_SCORE_FIELDS = {
-    criterion: CRITERION_SCORE_FIELDS[criterion]
-    for criterion in UNIVERSAL_CRITERIA
-}
+from approved_matching_configuration import ApprovedMatchingConfiguration
+from matching_criteria import CRITERION_SCORE_FIELDS
 
 
 class MatchResultStatus(StrEnum):
@@ -31,11 +25,23 @@ class MatchQualification:
 
 def get_failed_mandatory_criteria(
     score_row: dict[str, Any],
-    threshold: float = MANDATORY_MATCH_THRESHOLD,
+    approved_configuration: ApprovedMatchingConfiguration,
 ) -> list[str]:
-    failed_criteria = []
+    """Return every approved mandatory criterion that the score row fails."""
 
-    for criterion, field_name in MANDATORY_MATCH_SCORE_FIELDS.items():
+    failed_criteria = []
+    for criterion_configuration in approved_configuration.criteria:
+        if not criterion_configuration.mandatory:
+            continue
+
+        criterion = criterion_configuration.criterion
+        field_name = CRITERION_SCORE_FIELDS[criterion]
+        threshold = criterion_configuration.mandatory_threshold
+        if threshold is None:
+            raise ValueError(
+                f"Mandatory criterion {criterion} is missing its threshold."
+            )
+
         score = score_row.get(field_name)
         try:
             fails_threshold = score is None or float(score) < threshold
@@ -50,15 +56,20 @@ def get_failed_mandatory_criteria(
 
 def evaluate_match_qualification(
     score_row: dict[str, Any],
-    threshold: float = MANDATORY_MATCH_THRESHOLD,
+    approved_configuration: ApprovedMatchingConfiguration,
 ) -> MatchQualification:
+    """Apply qualification precedence and the approved mandatory decisions."""
+
     if not score_row.get("hard_gate_passed"):
         return MatchQualification(MatchResultStatus.HARD_GATE_REJECTED, [])
 
     if not score_row.get("success"):
         return MatchQualification(MatchResultStatus.AI_SCORING_FAILED, [])
 
-    failed_mandatory_criteria = get_failed_mandatory_criteria(score_row, threshold)
+    failed_mandatory_criteria = get_failed_mandatory_criteria(
+        score_row,
+        approved_configuration,
+    )
     return MatchQualification(
         result_status=(
             MatchResultStatus.MANDATORY_CRITERIA_REJECTED

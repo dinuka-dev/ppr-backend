@@ -3,7 +3,7 @@ from collections import Counter
 from unittest.mock import AsyncMock, call, patch
 
 import match
-from matching_criteria import ALL_CRITERIA, UNIVERSAL_CRITERIA
+from matching_criteria import ALL_CRITERIA, CRITERION_SCORE_FIELDS, UNIVERSAL_CRITERIA
 from scoring.gates import GateResult, HardGateEvaluation
 
 
@@ -24,17 +24,23 @@ SCORE_CRITERIA = [
     "conversion_complexity_fit",
 ]
 
-def approved_configuration(weighted_criterion: str = "micro_location") -> dict:
+def approved_configuration(
+    weighted_criterion: str = "micro_location",
+    mandatory_thresholds: dict[str, float] | None = None,
+) -> dict:
+    if mandatory_thresholds is None:
+        mandatory_thresholds = {
+            criterion: 8.0
+            for criterion in UNIVERSAL_CRITERIA
+        }
     return {
         "version": 1,
         "criteria": [
             {
                 "criterion": criterion,
                 "weight": 1 if criterion == weighted_criterion else 0,
-                "mandatory": criterion in UNIVERSAL_CRITERIA,
-                "mandatory_threshold": (
-                    8.0 if criterion in UNIVERSAL_CRITERIA else None
-                ),
+                "mandatory": criterion in mandatory_thresholds,
+                "mandatory_threshold": mandatory_thresholds.get(criterion),
             }
             for criterion in ALL_CRITERIA
         ],
@@ -101,38 +107,76 @@ def combined_scores(**overrides) -> dict:
 
 
 class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
-    async def test_fresh_task_fails_before_scoring_with_malformed_configuration(
+    async def test_fresh_task_fails_before_scoring_with_each_invalid_configuration(
         self,
     ):
-        with patch(
-            "match.utils.db.update_matching_task_status"
-        ) as update_status, patch(
-            "match.utils.db.update_matching_task_error"
-        ) as update_error, patch(
-            "match.utils.db.get_properties_by_ids"
-        ) as get_properties:
-            await match.run_matching_task(
-                {
-                    "id": 9,
-                    "requirement_id": "req-1",
-                    "property_ids": ["prop-1"],
-                    "approved_matching_configuration": {
-                        "version": 1,
-                        "criteria": [],
-                    },
-                }
-            )
+        incomplete = approved_configuration()
+        incomplete["criteria"].pop()
 
-        update_status.assert_has_calls([
-            call(9, "running"),
-            call(9, "failed"),
-        ])
-        get_properties.assert_not_called()
-        update_error.assert_called_once()
-        self.assertIn(
-            "invalid approved criterion coverage",
-            update_error.call_args.args[1],
-        )
+        duplicate = approved_configuration()
+        duplicate["criteria"][-1]["criterion"] = "locality"
+
+        unknown = approved_configuration()
+        unknown["criteria"][-1]["criterion"] = "loading_bays"
+
+        all_zero = approved_configuration()
+        for criterion in all_zero["criteria"]:
+            criterion["weight"] = 0
+
+        invalid_configurations = {
+            "malformed": (
+                "not-an-object",
+                "valid dictionary",
+            ),
+            "incomplete": (
+                incomplete,
+                "invalid approved criterion coverage",
+            ),
+            "duplicate": (
+                duplicate,
+                "duplicate criteria: locality",
+            ),
+            "unknown": (
+                unknown,
+                "unknown criteria: loading_bays",
+            ),
+            "all-zero": (
+                all_zero,
+                "at least one criterion weight must be greater than zero",
+            ),
+        }
+
+        for task_id, (case_name, case) in enumerate(
+            invalid_configurations.items(),
+            start=9,
+        ):
+            configuration, expected_error = case
+            with self.subTest(case=case_name), patch(
+                "match.utils.db.update_matching_task_status"
+            ) as update_status, patch(
+                "match.utils.db.update_matching_task_error"
+            ) as update_error, patch(
+                "match.utils.db.get_properties_by_ids"
+            ) as get_properties:
+                await match.run_matching_task(
+                    {
+                        "id": task_id,
+                        "requirement_id": "req-1",
+                        "property_ids": ["prop-1"],
+                        "approved_matching_configuration": configuration,
+                    }
+                )
+
+                update_status.assert_has_calls([
+                    call(task_id, "running"),
+                    call(task_id, "failed"),
+                ])
+                get_properties.assert_not_called()
+                update_error.assert_called_once()
+                self.assertIn(
+                    expected_error,
+                    update_error.call_args.args[1],
+                )
 
     async def test_fresh_task_persists_all_four_result_statuses(self):
         properties = [
@@ -325,6 +369,111 @@ class MatchingTaskEndToEndThresholdTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {row["result_status"] for row in persisted_rows},
             {"mandatory_criteria_rejected"},
+        )
+
+    async def test_fresh_task_uses_one_configuration_for_qualification_and_ranking(
+        self,
+    ):
+        properties = [
+            property_row("mandatory-zero-weight-fail"),
+            property_row("optional-high-rank"),
+            property_row("optional-low-rank"),
+        ]
+        scores_by_property = {
+            "mandatory-zero-weight-fail": combined_scores(
+                locality_fit=1.0,
+                outside_space_fit=8.49,
+                parking_space_fit=10.0,
+            ),
+            "optional-high-rank": combined_scores(
+                locality_fit=1.0,
+                outside_space_fit=8.5,
+                parking_space_fit=9.0,
+            ),
+            "optional-low-rank": combined_scores(
+                locality_fit=1.0,
+                outside_space_fit=9.0,
+                parking_space_fit=4.0,
+            ),
+        }
+
+        async def score_property(_req_id, prop_id):
+            return scores_by_property[prop_id]
+
+        configuration = approved_configuration(
+            weighted_criterion="parking",
+            mandatory_thresholds={"outside_space": 8.5},
+        )
+        with patch("match.utils.db.update_matching_task_status") as update_status, \
+             patch("match.utils.db.get_properties_by_ids", return_value=properties), \
+             patch("match.utils.db.get_requirement_by_id", return_value=requirement_row()), \
+             patch("match.utils.db.update_matching_task_progress_total") as update_total, \
+             patch("match.utils.db.update_matching_task_progress_done") as update_done, \
+             patch(
+                 "match.utils.db.upsert_matching_score_rows",
+                 return_value=[301, 302, 303],
+             ) as upsert_scores, \
+             patch(
+                 "match.evaluate_hard_gates",
+                 side_effect=lambda prop, _req: hard_gate_eval(prop["id"]),
+             ), \
+             patch(
+                 "match.score_a_property",
+                 new=AsyncMock(side_effect=score_property),
+             ):
+            await match.run_matching_task(
+                {
+                    "id": 13,
+                    "requirement_id": "req-1",
+                    "property_ids": [
+                        "mandatory-zero-weight-fail",
+                        "optional-high-rank",
+                        "optional-low-rank",
+                    ],
+                    "approved_matching_configuration": configuration,
+                }
+            )
+
+        update_total.assert_called_once_with(13, 3)
+        self.assertEqual(update_done.call_args.args, (13, 3))
+        update_status.assert_any_call(13, "completed")
+        persisted_rows = {
+            row["property_id"]: row
+            for row in upsert_scores.call_args.args[0]
+        }
+
+        rejected = persisted_rows["mandatory-zero-weight-fail"]
+        self.assertEqual(
+            rejected["result_status"],
+            "mandatory_criteria_rejected",
+        )
+        self.assertEqual(rejected["score"], 100.0)
+
+        high_rank = persisted_rows["optional-high-rank"]
+        low_rank = persisted_rows["optional-low-rank"]
+        self.assertEqual(high_rank["result_status"], "qualified")
+        self.assertEqual(low_rank["result_status"], "qualified")
+        self.assertEqual(high_rank["score"], 90.0)
+        self.assertEqual(low_rank["score"], 40.0)
+        self.assertGreater(high_rank["score"], low_rank["score"])
+
+        self.assertEqual(
+            {
+                criterion["criterion"]: criterion["weight"]
+                for criterion in configuration["criteria"]
+            }["outside_space"],
+            0,
+        )
+        self.assertEqual(
+            {
+                criterion["criterion"]: criterion["mandatory"]
+                for criterion in configuration["criteria"]
+            }["parking"],
+            False,
+        )
+        self.assertEqual(
+            set(CRITERION_SCORE_FIELDS),
+            set(ALL_CRITERIA),
         )
 
     async def test_task_fails_when_persisted_count_is_incomplete(self):

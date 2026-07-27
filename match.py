@@ -295,7 +295,10 @@ async def run_matching_task(task: dict = None):
         qualified_match_count = 0
         finalized_rows = []
         for prop in ready_properties:
-            qualification = evaluate_match_qualification(prop)
+            qualification = evaluate_match_qualification(
+                prop,
+                approved_configuration,
+            )
             prop["result_status"] = qualification.result_status.value
 
             if (
