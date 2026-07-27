@@ -115,7 +115,9 @@ Triggers:
 
 `suggested_matching_configuration` stores the complete fourteen-criterion
 configuration proposed while normalizing a requirement. It remains `NULL` for
-newly imported requirements until configuration generation succeeds.
+newly imported requirements until configuration generation succeeds. The
+suggestion is immutable matching advice: it retains AI/system reasons and
+source metadata, and approving or adjusting a task never rewrites it.
 
 Keys and relationships:
 - Primary key: `id`
@@ -158,6 +160,9 @@ Live table note:
 Keys and relationships:
 - Primary key: `id`
 - Foreign key: `requirement_id -> requirements(id)` on delete `RESTRICT`
+- `source_task_id` links a `configuration_adjusted` task to the completed task
+  whose stored property scores it reuses. Source existence and completed status
+  are enforced by the task-creation application boundary.
 
 Checks:
 - `status` must be one of `pending`, `running`, `completed`, `failed`, or `cancelled`
@@ -169,7 +174,16 @@ Checks:
 Approved matching configuration:
 - A versioned task-owned JSON snapshot containing exactly the fourteen canonical criteria.
 - Version 1 entries store only `criterion`, `weight`, `mandatory`, and `mandatory_threshold`.
-- This snapshot is the sole task-level source for ranking weights; the former `weights` column was removed without backfill while the table was empty.
+- The snapshot is separate from the linked requirement's immutable suggestion:
+  it stores the analyst's effective decisions but does not duplicate AI reasons
+  or source metadata.
+- This snapshot is the sole task-level source for qualification and ranking.
+  Mandatory criteria and their thresholds decide suitability; weights decide
+  ranking.
+- `normal` tasks score properties and apply the snapshot.
+  `configuration_adjusted` tasks reuse scores from `source_task_id`, then
+  requalify and rerank without calling the scoring AI.
+- The former `weights` column was removed without backfill while the table was empty.
 
 Indexes:
 - `idx_matching_tasks_created_at` on `created_at DESC`

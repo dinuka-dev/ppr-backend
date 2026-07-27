@@ -29,7 +29,7 @@ def build_configuration_adjusted_score_row(
     score_field_weights: dict[str, int],
     task_id: int,
 ) -> dict:
-    """Copy, requalify, and rerank one stored result for an adjusted task."""
+    """Copy, requalify, and rerank one stored result for a configuration-adjusted task."""
     new_row = dict(score_row)
     new_row.pop("id", None)
     new_row.pop("created_at", None)

@@ -37,10 +37,10 @@ uv run python main.py
 
 Runs all four jobs continuously on a loop: normalize requirements, normalize properties, matching, and configuration adjustment.
 
-For a full beginner-readable explanation of the three sequential requirement
-normalization calls, strict configuration validation, deterministic merge,
-stored JSON, transactional write, and failure path, see
-[Requirement normalization and matching configuration](docs/requirement-normalization-workflow.md).
+For the complete data flow from the immutable requirement suggestion to the
+approved task snapshot, normal qualification and ranking, and stored-score
+configuration adjustment, see
+[Approved matching configuration workflow](docs/matching-configuration-workflow.md).
 
 ### Inspect one matching configuration in memory
 
