@@ -26,7 +26,8 @@ OperatorSpecificCriterionName = Literal[
 CriterionWeight = Literal[25, 50, 75, 100]
 CriterionSource = Literal["universal_mandatory", "ai_suggestion"]
 
-MANDATORY_MATCH_THRESHOLD = 8.0
+UNIVERSAL_MANDATORY_THRESHOLD = 8.0
+AI_SUGGESTED_MANDATORY_THRESHOLD = 7.0
 MAX_REASON_LENGTH = 160
 UNIVERSAL_WEIGHT_REASON = (
     "Universal mandatory criteria always have maximum ranking influence."
@@ -272,8 +273,11 @@ class MatchingCriterionConfiguration(BaseModel):
                 )
             if not self.mandatory:
                 raise ValueError("universal criteria must be mandatory")
-            if self.mandatory_threshold != MANDATORY_MATCH_THRESHOLD:
-                raise ValueError("universal criteria must use threshold 8.0")
+            if self.mandatory_threshold != UNIVERSAL_MANDATORY_THRESHOLD:
+                raise ValueError(
+                    "universal criteria must use threshold "
+                    f"{UNIVERSAL_MANDATORY_THRESHOLD}"
+                )
             if self.weight != 100:
                 raise ValueError("universal criteria must use weight 100")
             if self.weight_reason != UNIVERSAL_WEIGHT_REASON:
@@ -297,8 +301,11 @@ class MatchingCriterionConfiguration(BaseModel):
                 raise ValueError(
                     "mandatory_reason is required when mandatory is true"
                 )
-            if self.mandatory_threshold != MANDATORY_MATCH_THRESHOLD:
-                raise ValueError("mandatory criteria must use threshold 8.0")
+            if self.mandatory_threshold != AI_SUGGESTED_MANDATORY_THRESHOLD:
+                raise ValueError(
+                    "AI-suggested mandatory criteria must use threshold "
+                    f"{AI_SUGGESTED_MANDATORY_THRESHOLD}"
+                )
         else:
             if self.mandatory_reason is not None:
                 raise ValueError(
@@ -370,7 +377,7 @@ def build_universal_criterion_configurations(
                 weight_reason=UNIVERSAL_WEIGHT_REASON,
                 mandatory=True,
                 mandatory_reason=UNIVERSAL_MANDATORY_REASONS[criterion],
-                mandatory_threshold=MANDATORY_MATCH_THRESHOLD,
+                mandatory_threshold=UNIVERSAL_MANDATORY_THRESHOLD,
                 source="universal_mandatory",
             )
         )
@@ -384,7 +391,7 @@ def build_operator_criterion_configuration(
     """Turn one validated AI suggestion into one complete criterion entry."""
 
     mandatory_threshold = (
-        MANDATORY_MATCH_THRESHOLD if suggestion.mandatory else None
+        AI_SUGGESTED_MANDATORY_THRESHOLD if suggestion.mandatory else None
     )
 
     return MatchingCriterionConfiguration(

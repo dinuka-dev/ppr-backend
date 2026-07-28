@@ -4,11 +4,12 @@ from copy import deepcopy
 from pydantic import ValidationError
 
 from normalization.matching_configuration import (
+    AI_SUGGESTED_MANDATORY_THRESHOLD,
     ALL_CRITERIA,
-    MANDATORY_MATCH_THRESHOLD,
     MAX_REASON_LENGTH,
     OPERATOR_SPECIFIC_CRITERIA,
     UNIVERSAL_CRITERIA,
+    UNIVERSAL_MANDATORY_THRESHOLD,
     UNIVERSAL_MANDATORY_REASONS,
     UNIVERSAL_WEIGHT_REASON,
     MatchingConfigurationSuggestions,
@@ -87,6 +88,8 @@ class MatchingConfigurationTests(unittest.TestCase):
             self.assertEqual(set(entry), expected_fields)
 
     def test_universal_entries_have_fixed_python_owned_values(self):
+        self.assertEqual(UNIVERSAL_MANDATORY_THRESHOLD, 8.0)
+
         first_configuration = merge_matching_configuration(valid_suggestion_data())
         second_configuration = merge_matching_configuration(valid_suggestion_data())
 
@@ -97,7 +100,10 @@ class MatchingConfigurationTests(unittest.TestCase):
         for entry in first_universal_entries:
             self.assertTrue(entry.mandatory)
             self.assertEqual(entry.source, "universal_mandatory")
-            self.assertEqual(entry.mandatory_threshold, MANDATORY_MATCH_THRESHOLD)
+            self.assertEqual(
+                entry.mandatory_threshold,
+                UNIVERSAL_MANDATORY_THRESHOLD,
+            )
             self.assertEqual(entry.weight, 100)
             self.assertEqual(entry.weight_reason, UNIVERSAL_WEIGHT_REASON)
             self.assertEqual(
@@ -136,7 +142,7 @@ class MatchingConfigurationTests(unittest.TestCase):
         )
         self.assertEqual(
             complete_entry.mandatory_threshold,
-            MANDATORY_MATCH_THRESHOLD,
+            AI_SUGGESTED_MANDATORY_THRESHOLD,
         )
         self.assertEqual(complete_entry.source, "ai_suggestion")
 

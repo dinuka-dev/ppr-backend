@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from pydantic_ai import NativeOutput
 
 from normalization.matching_configuration import (
+    AI_SUGGESTED_MANDATORY_THRESHOLD,
     ALL_CRITERIA,
     OPERATOR_SPECIFIC_CRITERIA,
     MatchingConfigurationSuggestions,
@@ -184,7 +185,10 @@ class MatchingConfigurationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(parking.mandatory)
         self.assertEqual(parking.weight, 100)
         self.assertEqual(parking.source, "ai_suggestion")
-        self.assertEqual(parking.mandatory_threshold, 8.0)
+        self.assertEqual(
+            parking.mandatory_threshold,
+            AI_SUGGESTED_MANDATORY_THRESHOLD,
+        )
 
         universal_entries = configuration.criteria[:5]
         self.assertTrue(all(entry.mandatory for entry in universal_entries))
