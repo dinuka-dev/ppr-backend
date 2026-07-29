@@ -17,7 +17,8 @@ from approved_matching_configuration import (
 from agents import create_scoring_agent, configure_observability
 from utils.prompts import SCORE_PROMPTS
 from scoring.scoring_schemas import OUTPUT_SCHEMAS
-from scoring.scoring_tools import build_google_maps_tools
+# from scoring.scoring_tools import build_google_maps_tools
+from scoring.scoring_tools_optimized import build_google_maps_tools
 from scoring.qualification import MatchResultStatus, evaluate_match_qualification
 from utils.utils import format_user_prompt, build_matching_score_data, calculate_weighted_score
 
