@@ -1,5 +1,6 @@
 import copy
 import unittest
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 from normalization.matching_configuration import (
@@ -8,6 +9,7 @@ from normalization.matching_configuration import (
 )
 from property_first.database import (
     PropertyFirstRunCreationError,
+    claim_next_property_first_run,
     create_property_first_run,
     get_qualified_property_first_results,
 )
@@ -273,6 +275,97 @@ class PropertyFirstReadBoundaryTests(unittest.TestCase):
         self.assertNotIn("FROM property_first_results\n", sql)
         self.assertEqual(values, (12,))
         connection.close.assert_called_once_with()
+
+
+class PropertyFirstRunSchedulingTests(unittest.TestCase):
+    def setUp(self):
+        self.connection = MagicMock()
+        self.cursor = (
+            self.connection.cursor.return_value.__enter__.return_value
+        )
+        self.created_at = datetime(2026, 7, 30, tzinfo=UTC)
+
+    def test_resumes_a_running_run_before_looking_for_pending_work(self):
+        self.cursor.fetchone.return_value = {
+            "id": 12,
+            "property_id": "property-1",
+            "status": "running",
+            "created_at": self.created_at,
+        }
+
+        with patch(
+            "property_first.database.db_connection",
+            return_value=self.connection,
+        ):
+            selected_run = claim_next_property_first_run()
+
+        self.assertEqual(selected_run["id"], 12)
+        self.assertEqual(selected_run["status"], "running")
+        self.assertEqual(self.cursor.execute.call_count, 1)
+        selection_sql = self.cursor.execute.call_args.args[0]
+        self.assertIn("result_status = 'pending'", selection_sql)
+        self.assertIn("property_first_run.created_at", selection_sql)
+        self.assertIn("property_first_run.id", selection_sql)
+        self.connection.commit.assert_called_once_with()
+        self.connection.rollback.assert_not_called()
+
+    def test_claims_the_oldest_pending_run_when_none_can_resume(self):
+        pending_run = {
+            "id": 18,
+            "property_id": "property-1",
+            "status": "pending",
+            "created_at": self.created_at,
+        }
+        claimed_run = {**pending_run, "status": "running"}
+        self.cursor.fetchone.side_effect = [pending_run, claimed_run]
+
+        with patch(
+            "property_first.database.db_connection",
+            return_value=self.connection,
+        ):
+            selected_run = claim_next_property_first_run()
+
+        self.assertEqual(selected_run, claimed_run)
+        self.assertEqual(self.cursor.execute.call_count, 2)
+        claim_sql, claim_values = self.cursor.execute.call_args_list[1].args
+        self.assertIn("SET status = 'running'", claim_sql)
+        self.assertEqual(claim_values, (18,))
+        self.connection.commit.assert_called_once_with()
+
+    def test_selects_a_terminal_running_run_for_finalization_when_queue_is_empty(self):
+        terminal_running_run = {
+            "id": 21,
+            "property_id": "property-2",
+            "status": "running",
+            "created_at": self.created_at,
+        }
+        self.cursor.fetchone.side_effect = [None, terminal_running_run]
+
+        with patch(
+            "property_first.database.db_connection",
+            return_value=self.connection,
+        ):
+            selected_run = claim_next_property_first_run()
+
+        self.assertEqual(selected_run, terminal_running_run)
+        finalization_sql = self.cursor.execute.call_args_list[1].args[0]
+        self.assertIn("NOT EXISTS", finalization_sql)
+        self.assertIn("result_status = 'pending'", finalization_sql)
+        self.connection.commit.assert_called_once_with()
+
+    def test_returns_none_when_there_is_no_property_first_work(self):
+        self.cursor.fetchone.side_effect = [None, None]
+
+        with patch(
+            "property_first.database.db_connection",
+            return_value=self.connection,
+        ):
+            selected_run = claim_next_property_first_run()
+
+        self.assertIsNone(selected_run)
+        self.assertEqual(self.cursor.execute.call_count, 2)
+        self.connection.commit.assert_called_once_with()
+        self.connection.close.assert_called_once_with()
 
 
 if __name__ == "__main__":

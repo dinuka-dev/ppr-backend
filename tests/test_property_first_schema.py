@@ -7,6 +7,7 @@ from psycopg2.extras import Json
 
 from matching_criteria import CRITERION_SCORE_FIELDS
 from property_first.configuration import derive_equal_weight_configuration
+from property_first.database import claim_next_property_first_run
 from tests.test_property_first_database import suggested_matching_configuration
 from utils.db import db_connection
 
@@ -181,6 +182,100 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
             (self.property_id,),
         )
         self.assertEqual(self.cursor.fetchone()[0], 2)
+
+    def test_scheduling_prefers_oldest_running_then_oldest_pending_run(self):
+        pending_run_id = self._insert_run()
+        self._insert_result(pending_run_id, self.requirement_ids[0])
+        oldest_running_run_id = self._insert_run()
+        oldest_running_result_id = self._insert_result(
+            oldest_running_run_id,
+            self.requirement_ids[0],
+        )
+        newest_running_run_id = self._insert_run()
+        newest_running_result_id = self._insert_result(
+            newest_running_run_id,
+            self.requirement_ids[0],
+        )
+        self.cursor.execute(
+            """
+            UPDATE property_first_runs
+            SET
+                status = CASE
+                    WHEN id = %s THEN 'pending'
+                    ELSE 'running'
+                END,
+                created_at = CASE id
+                    WHEN %s THEN '2026-07-01 09:00:00+00'::timestamptz
+                    WHEN %s THEN '2026-07-01 10:00:00+00'::timestamptz
+                    ELSE '2026-07-01 11:00:00+00'::timestamptz
+                END
+            WHERE id = ANY(%s);
+            """,
+            (
+                pending_run_id,
+                pending_run_id,
+                oldest_running_run_id,
+                [
+                    pending_run_id,
+                    oldest_running_run_id,
+                    newest_running_run_id,
+                ],
+            ),
+        )
+        # The scheduling boundary uses its own connection, so publish only
+        # this test's uniquely identified fixtures before polling.
+        self.connection.commit()
+
+        try:
+            first_selected = claim_next_property_first_run()
+            self.assertEqual(first_selected["id"], oldest_running_run_id)
+
+            self.cursor.execute(
+                """
+                UPDATE property_first_results
+                SET result_status = 'qualified'
+                WHERE id = %s;
+                UPDATE property_first_runs
+                SET status = 'completed', progress_done = 1
+                WHERE id = %s;
+                """,
+                (oldest_running_result_id, oldest_running_run_id),
+            )
+            self.connection.commit()
+
+            second_selected = claim_next_property_first_run()
+            self.assertEqual(second_selected["id"], newest_running_run_id)
+
+            self.cursor.execute(
+                """
+                UPDATE property_first_results
+                SET result_status = 'qualified'
+                WHERE id = %s;
+                UPDATE property_first_runs
+                SET status = 'completed', progress_done = 1
+                WHERE id = %s;
+                """,
+                (newest_running_result_id, newest_running_run_id),
+            )
+            self.connection.commit()
+
+            third_selected = claim_next_property_first_run()
+            self.assertEqual(third_selected["id"], pending_run_id)
+            self.assertEqual(third_selected["status"], "running")
+        finally:
+            self.cursor.execute(
+                "DELETE FROM properties WHERE id = %s;",
+                (self.property_id,),
+            )
+            self.cursor.execute(
+                "DELETE FROM requirements WHERE id = ANY(%s);",
+                (self.requirement_ids,),
+            )
+            self.cursor.execute(
+                "DELETE FROM properties_batches WHERE id = %s;",
+                (self.batch_id,),
+            )
+            self.connection.commit()
 
     def test_result_has_every_explicit_score_and_confidence_column(self):
         expected_columns = {

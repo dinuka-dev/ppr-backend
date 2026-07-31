@@ -226,6 +226,105 @@ def get_qualified_property_first_results(
         connection.close()
 
 
+def claim_next_property_first_run() -> dict[str, Any] | None:
+    """Select at most one run for the next property-first polling cycle.
+
+    Resumable running work has priority over new pending work. Within either
+    status, runs are selected oldest-created first with the identity as a
+    deterministic tie-breaker. The select and pending-to-running transition
+    share one transaction.
+
+    The feature deliberately relies on the documented single-worker-replica
+    deployment. It does not introduce leases or distributed claim handling.
+    """
+
+    connection = db_connection()
+    try:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT property_first_run.*
+                FROM property_first_runs AS property_first_run
+                WHERE (
+                        property_first_run.status = 'running'
+                        AND EXISTS (
+                            SELECT 1
+                            FROM property_first_results AS property_first_result
+                            WHERE property_first_result.run_id = property_first_run.id
+                              AND property_first_result.result_status = 'pending'
+                        )
+                    )
+                   OR property_first_run.status = 'pending'
+                ORDER BY
+                    CASE property_first_run.status
+                        WHEN 'running' THEN 0
+                        ELSE 1
+                    END,
+                    property_first_run.created_at,
+                    property_first_run.id
+                LIMIT 1
+                FOR UPDATE OF property_first_run;
+                """
+            )
+            selected_row = cursor.fetchone()
+
+            if selected_row is None:
+                # A process can stop after persisting the last pair but before
+                # completing its run. Once no resumable or pending run exists,
+                # select that run so the worker can finalize it without AI.
+                cursor.execute(
+                    """
+                    SELECT property_first_run.*
+                    FROM property_first_runs AS property_first_run
+                    WHERE property_first_run.status = 'running'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM property_first_results AS property_first_result
+                          WHERE property_first_result.run_id = property_first_run.id
+                            AND property_first_result.result_status = 'pending'
+                      )
+                    ORDER BY
+                        property_first_run.created_at,
+                        property_first_run.id
+                    LIMIT 1
+                    FOR UPDATE OF property_first_run;
+                    """
+                )
+                selected_row = cursor.fetchone()
+
+            if selected_row is None:
+                connection.commit()
+                return None
+
+            selected_run = dict(selected_row)
+            if selected_run["status"] == "pending":
+                cursor.execute(
+                    """
+                    UPDATE property_first_runs
+                    SET status = 'running', error = NULL
+                    WHERE id = %s
+                      AND status = 'pending'
+                    RETURNING *;
+                    """,
+                    (selected_run["id"],),
+                )
+                claimed_row = cursor.fetchone()
+                if claimed_row is None:
+                    raise PropertyFirstRunProcessingError(
+                        "Could not claim pending property-first run "
+                        f"{selected_run['id']}"
+                    )
+                selected_run = dict(claimed_row)
+
+        connection.commit()
+        return selected_run
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def mark_property_first_run_running(run_id: int) -> None:
     """Move one pending or resumable run into the running state."""
 

@@ -4,7 +4,10 @@ from unittest.mock import MagicMock, patch
 
 from matching_criteria import ALL_CRITERIA
 from property_first.configuration import derive_equal_weight_configuration
-from property_first.worker import process_property_first_run
+from property_first.worker import (
+    poll_property_first_runs,
+    process_property_first_run,
+)
 from scoring.gates import GateResult, HardGateEvaluation
 from scoring.pair_evaluator import PairEvaluation
 from scoring.qualification import MatchResultStatus
@@ -318,6 +321,122 @@ class PropertyFirstRunWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         for requirement_first_mock in requirement_first_mocks:
             requirement_first_mock.assert_not_called()
+
+    async def test_resuming_a_partly_completed_run_evaluates_only_pending_pairs(self):
+        work = frozen_work(["remaining-1", "remaining-2"])
+        work["run"]["progress_done"] = 2
+        work["run"]["progress_total"] = 4
+        evaluated_requirement_ids = []
+
+        async def evaluator(_property, requirement, _configuration):
+            evaluated_requirement_ids.append(requirement["id"])
+            return scored_evaluation(
+                requirement["id"],
+                MatchResultStatus.QUALIFIED,
+                overall_score=81.0,
+            )
+
+        with patch(
+            "property_first.worker.database.mark_property_first_run_running"
+        ), patch(
+            "property_first.worker.database.load_property_first_run_work",
+            return_value=work,
+        ), patch(
+            "property_first.worker.database.persist_terminal_property_first_result",
+            side_effect=[3, 4],
+        ) as persist_result, patch(
+            "property_first.worker.database.complete_property_first_run"
+        ) as complete_run, patch(
+            "property_first.worker.database.fail_property_first_run"
+        ) as fail_run:
+            final_status = await process_property_first_run(
+                41,
+                pair_evaluator=evaluator,
+            )
+
+        self.assertEqual(final_status, "completed")
+        self.assertEqual(
+            evaluated_requirement_ids,
+            ["remaining-1", "remaining-2"],
+        )
+        self.assertEqual(
+            [call.args[1] for call in persist_result.call_args_list],
+            [101, 102],
+        )
+        complete_run.assert_called_once_with(41)
+        fail_run.assert_not_called()
+
+    async def test_running_run_with_no_pending_pairs_is_finalized_without_ai(self):
+        work = frozen_work([])
+        work["run"]["progress_done"] = 2
+        work["run"]["progress_total"] = 2
+
+        async def evaluator(_property, _requirement, _configuration):
+            self.fail("A terminal result must not be evaluated again")
+
+        with patch(
+            "property_first.worker.database.mark_property_first_run_running"
+        ), patch(
+            "property_first.worker.database.load_property_first_run_work",
+            return_value=work,
+        ), patch(
+            "property_first.worker.database.persist_terminal_property_first_result"
+        ) as persist_result, patch(
+            "property_first.worker.database.complete_property_first_run"
+        ) as complete_run, patch(
+            "property_first.worker.database.fail_property_first_run"
+        ) as fail_run:
+            final_status = await process_property_first_run(
+                41,
+                pair_evaluator=evaluator,
+            )
+
+        self.assertEqual(final_status, "completed")
+        persist_result.assert_not_called()
+        complete_run.assert_called_once_with(41)
+        fail_run.assert_not_called()
+
+
+class PropertyFirstPollingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_one_polling_cycle_processes_only_the_selected_run(self):
+        selected_run = {
+            "id": 52,
+            "property_id": "shared-property",
+            "status": "running",
+        }
+
+        async def evaluator(_property, _requirement, _configuration):
+            raise AssertionError("The processing boundary is mocked")
+
+        with patch(
+            "property_first.worker.database.claim_next_property_first_run",
+            return_value=selected_run,
+        ) as claim_run, patch(
+            "property_first.worker.process_property_first_run",
+            return_value="completed",
+        ) as process_run:
+            status = await poll_property_first_runs(
+                pair_evaluator=evaluator,
+            )
+
+        self.assertEqual(status, "completed")
+        claim_run.assert_called_once_with()
+        process_run.assert_awaited_once_with(
+            52,
+            pair_evaluator=evaluator,
+        )
+
+    async def test_idle_polling_cycle_does_not_process_a_run(self):
+        with patch(
+            "property_first.worker.database.claim_next_property_first_run",
+            return_value=None,
+        ), patch(
+            "property_first.worker.process_property_first_run"
+        ) as process_run:
+            status = await poll_property_first_runs()
+
+        self.assertEqual(status, "idle")
+        process_run.assert_not_called()
 
 
 class PropertyFirstResultPersistenceTests(unittest.TestCase):

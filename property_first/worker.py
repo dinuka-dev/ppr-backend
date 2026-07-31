@@ -119,3 +119,19 @@ async def process_property_first_run(
     except Exception as error:
         database.fail_property_first_run(run_id, str(error))
         return "failed"
+
+
+async def poll_property_first_runs(
+    *,
+    pair_evaluator: PropertyFirstPairEvaluator | None = None,
+) -> str:
+    """Claim and process no more than one predictably selected run."""
+
+    selected_run = database.claim_next_property_first_run()
+    if selected_run is None:
+        return "idle"
+
+    return await process_property_first_run(
+        int(selected_run["id"]),
+        pair_evaluator=pair_evaluator,
+    )
