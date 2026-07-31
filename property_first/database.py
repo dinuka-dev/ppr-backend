@@ -15,6 +15,18 @@ class PropertyFirstRunCreationError(ValueError):
     """Raised when a property-first workload cannot be created."""
 
 
+class PropertyFirstRunProcessingError(RuntimeError):
+    """Raised when a property-first run cannot be processed safely."""
+
+
+TERMINAL_RESULT_STATUSES = {
+    "qualified",
+    "hard_gate_rejected",
+    "mandatory_criteria_rejected",
+    "ai_scoring_failed",
+}
+
+
 def _unique_requirement_ids(requirement_ids: Collection[str]) -> list[str]:
     """Return the requested IDs once each while preserving caller order."""
 
@@ -210,5 +222,336 @@ def get_qualified_property_first_results(
                 (run_id,),
             )
             return [dict(row) for row in cursor.fetchall()]
+    finally:
+        connection.close()
+
+
+def mark_property_first_run_running(run_id: int) -> None:
+    """Move one pending or resumable run into the running state."""
+
+    connection = db_connection()
+    try:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                UPDATE property_first_runs
+                SET status = 'running', error = NULL
+                WHERE id = %s
+                  AND status IN ('pending', 'running')
+                RETURNING id;
+                """,
+                (run_id,),
+            )
+            if cursor.fetchone() is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first run {run_id} is not pending or running"
+                )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def load_property_first_run_work(run_id: int) -> dict[str, Any]:
+    """Load a run's property and its still-pending frozen requirement pairs."""
+
+    connection = db_connection()
+    try:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM property_first_runs
+                WHERE id = %s;
+                """,
+                (run_id,),
+            )
+            run_row = cursor.fetchone()
+            if run_row is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first run {run_id} does not exist"
+                )
+
+            run = dict(run_row)
+            if run["status"] != "running":
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first run {run_id} is not running"
+                )
+
+            cursor.execute(
+                """
+                SELECT *
+                FROM properties
+                WHERE id = %s;
+                """,
+                (run["property_id"],),
+            )
+            property_row = cursor.fetchone()
+            if property_row is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Property for property-first run {run_id} does not exist"
+                )
+
+            cursor.execute(
+                """
+                SELECT
+                    property_first_result.id AS property_first_result_id,
+                    property_first_result.matching_configuration_snapshot,
+                    requirement.*
+                FROM property_first_results AS property_first_result
+                JOIN requirements AS requirement
+                  ON requirement.id = property_first_result.requirement_id
+                WHERE property_first_result.run_id = %s
+                  AND property_first_result.result_status = 'pending'
+                ORDER BY property_first_result.id;
+                """,
+                (run_id,),
+            )
+
+            pending_results = []
+            for database_row in cursor.fetchall():
+                row = dict(database_row)
+                result_id = row.pop("property_first_result_id")
+                snapshot = row.pop("matching_configuration_snapshot")
+                pending_results.append(
+                    {
+                        "id": result_id,
+                        "matching_configuration_snapshot": snapshot,
+                        "requirement": row,
+                    }
+                )
+
+            return {
+                "run": run,
+                "property": dict(property_row),
+                "pending_results": pending_results,
+            }
+    finally:
+        connection.close()
+
+
+def persist_terminal_property_first_result(
+    run_id: int,
+    result_id: int,
+    result_data: dict[str, Any],
+) -> int:
+    """Persist one terminal pair and recompute progress in one transaction."""
+
+    result_status = result_data.get("result_status")
+    if result_status not in TERMINAL_RESULT_STATUSES:
+        raise PropertyFirstRunProcessingError(
+            f"Cannot persist non-terminal result status: {result_status}"
+        )
+
+    connection = db_connection()
+    try:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            # Serializing progress changes on the run row keeps the recount
+            # correct when slice 06 later evaluates pairs concurrently.
+            cursor.execute(
+                """
+                SELECT status, progress_total
+                FROM property_first_runs
+                WHERE id = %s
+                FOR UPDATE;
+                """,
+                (run_id,),
+            )
+            run_row = cursor.fetchone()
+            if run_row is None or run_row["status"] != "running":
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first run {run_id} is not running"
+                )
+
+            cursor.execute(
+                """
+                UPDATE property_first_results
+                SET
+                    result_status = %(result_status)s,
+                    hard_gate_passed = %(hard_gate_passed)s,
+                    hard_gate_rejected_by = %(hard_gate_rejected_by)s,
+                    hard_gates = %(hard_gates)s,
+                    overall_score = %(overall_score)s,
+                    locality_fit_score = %(locality_fit_score)s,
+                    locality_fit_score_confidence = %(locality_fit_score_confidence)s,
+                    micro_location_fit_score = %(micro_location_fit_score)s,
+                    micro_location_fit_score_confidence = %(micro_location_fit_score_confidence)s,
+                    transport_proximity_fit_score = %(transport_proximity_fit_score)s,
+                    transport_proximity_fit_score_confidence = %(transport_proximity_fit_score_confidence)s,
+                    demand_signal_fit_score = %(demand_signal_fit_score)s,
+                    demand_signal_fit_score_confidence = %(demand_signal_fit_score_confidence)s,
+                    property_size_fit_score = %(property_size_fit_score)s,
+                    property_size_fit_score_confidence = %(property_size_fit_score_confidence)s,
+                    outside_space_fit_score = %(outside_space_fit_score)s,
+                    outside_space_fit_score_confidence = %(outside_space_fit_score_confidence)s,
+                    site_footprint_fit_score = %(site_footprint_fit_score)s,
+                    site_footprint_fit_score_confidence = %(site_footprint_fit_score_confidence)s,
+                    parking_space_fit_score = %(parking_space_fit_score)s,
+                    parking_space_fit_score_confidence = %(parking_space_fit_score_confidence)s,
+                    building_type_fit_score = %(building_type_fit_score)s,
+                    building_type_fit_score_confidence = %(building_type_fit_score_confidence)s,
+                    use_class_fit_score = %(use_class_fit_score)s,
+                    use_class_fit_score_confidence = %(use_class_fit_score_confidence)s,
+                    planning_restriction_fit_score = %(planning_restriction_fit_score)s,
+                    planning_restriction_fit_score_confidence = %(planning_restriction_fit_score_confidence)s,
+                    current_use_fit_score = %(current_use_fit_score)s,
+                    current_use_fit_score_confidence = %(current_use_fit_score_confidence)s,
+                    occupational_status_fit_score = %(occupational_status_fit_score)s,
+                    occupational_status_fit_score_confidence = %(occupational_status_fit_score_confidence)s,
+                    conversion_complexity_fit_score = %(conversion_complexity_fit_score)s,
+                    conversion_complexity_fit_score_confidence = %(conversion_complexity_fit_score_confidence)s,
+                    detailed_scores = %(detailed_scores)s,
+                    failed_mandatory_criteria = %(failed_mandatory_criteria)s,
+                    error = %(error)s,
+                    evaluated_property_updated_at = %(evaluated_property_updated_at)s,
+                    evaluated_requirement_updated_at = %(evaluated_requirement_updated_at)s
+                WHERE id = %(result_id)s
+                  AND run_id = %(run_id)s
+                  AND result_status = 'pending'
+                RETURNING id;
+                """,
+                {
+                    **result_data,
+                    "hard_gates": Json(result_data["hard_gates"]),
+                    "detailed_scores": Json(result_data["detailed_scores"]),
+                    "result_id": result_id,
+                    "run_id": run_id,
+                },
+            )
+            if cursor.fetchone() is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first result {result_id} is not pending in run {run_id}"
+                )
+
+            cursor.execute(
+                """
+                SELECT count(*) AS terminal_count
+                FROM property_first_results
+                WHERE run_id = %s
+                  AND result_status <> 'pending';
+                """,
+                (run_id,),
+            )
+            progress_done = int(cursor.fetchone()["terminal_count"])
+
+            cursor.execute(
+                """
+                UPDATE property_first_runs
+                SET progress_done = %s
+                WHERE id = %s
+                  AND status = 'running'
+                RETURNING progress_done, progress_total;
+                """,
+                (progress_done, run_id),
+            )
+            progress_row = cursor.fetchone()
+            if progress_row is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Could not advance property-first run {run_id} progress"
+                )
+
+        connection.commit()
+        return int(progress_row["progress_done"])
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def complete_property_first_run(run_id: int) -> None:
+    """Complete a running run only after its frozen workload is terminal."""
+
+    connection = db_connection()
+    try:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT progress_total
+                FROM property_first_runs
+                WHERE id = %s
+                  AND status = 'running'
+                FOR UPDATE;
+                """,
+                (run_id,),
+            )
+            run_row = cursor.fetchone()
+            if run_row is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first run {run_id} is not running"
+                )
+
+            cursor.execute(
+                """
+                SELECT
+                    count(*) FILTER (
+                        WHERE result_status <> 'pending'
+                    ) AS terminal_count,
+                    count(*) FILTER (
+                        WHERE result_status = 'pending'
+                    ) AS pending_count
+                FROM property_first_results
+                WHERE run_id = %s;
+                """,
+                (run_id,),
+            )
+            counts = cursor.fetchone()
+            terminal_count = int(counts["terminal_count"])
+            pending_count = int(counts["pending_count"])
+            if (
+                pending_count != 0
+                or terminal_count != int(run_row["progress_total"])
+            ):
+                raise PropertyFirstRunProcessingError(
+                    f"Property-first run {run_id} still has unfinished results"
+                )
+
+            cursor.execute(
+                """
+                UPDATE property_first_runs
+                SET status = 'completed', progress_done = %s, error = NULL
+                WHERE id = %s
+                  AND status = 'running'
+                RETURNING id;
+                """,
+                (terminal_count, run_id),
+            )
+            if cursor.fetchone() is None:
+                raise PropertyFirstRunProcessingError(
+                    f"Could not complete property-first run {run_id}"
+                )
+
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def fail_property_first_run(run_id: int, error: str) -> bool:
+    """Record a run-level failure without changing any pending pair outcomes."""
+
+    connection = db_connection()
+    try:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                UPDATE property_first_runs
+                SET status = 'failed', error = %s
+                WHERE id = %s
+                  AND status = 'running'
+                RETURNING id;
+                """,
+                (error, run_id),
+            )
+            changed = cursor.fetchone() is not None
+        connection.commit()
+        return changed
+    except Exception:
+        connection.rollback()
+        raise
     finally:
         connection.close()
