@@ -1,18 +1,22 @@
 # Database Table Schemas
 
-Last verified against the live database on 2026-07-26 using the connection from `.env`.
+Last verified against the live database on 2026-07-31 using the connection from `.env`.
 
 Public tables found:
 - `matching_scores`
 - `matching_tasks`
+- `property_first_results`
+- `property_first_runs`
 - `properties`
 - `properties_batches`
 - `requirements`
 
 Public views found:
+- `qualified_property_first_results`
 - `qualified_matching_scores`
 
-Custom domain types used in `public.matching_scores`:
+Custom domain types used in `public.matching_scores` and
+`public.property_first_results`:
 - `match_score`: `double precision` constrained to values from `0` to `10`
 - `match_confidence`: `double precision` constrained to values from `0` to `1`
 
@@ -299,3 +303,127 @@ Qualified-only read boundary:
 
 Triggers:
 - `trg_matching_scores_set_updated_at`: `BEFORE UPDATE`, keeps `updated_at` current
+
+## `public.property_first_runs`
+
+| # | Column | Type | Nullable | Default |
+| --- | --- | --- | --- | --- |
+| 1 | `id` | `bigint` | No | `GENERATED ALWAYS AS IDENTITY` |
+| 2 | `property_id` | `uuid` | No | - |
+| 3 | `status` | `text` | No | `'pending'::text` |
+| 4 | `progress_done` | `integer` | No | `0` |
+| 5 | `progress_total` | `integer` | No | - |
+| 6 | `error` | `text` | Yes | - |
+| 7 | `created_at` | `timestamp with time zone` | No | `now()` |
+| 8 | `updated_at` | `timestamp with time zone` | No | `now()` |
+
+Keys and relationships:
+- Primary key: `id`
+- Unique: `property_first_runs_id_property_unique` on `(id, property_id)`,
+  used by results to enforce that their property is the run's property
+- Foreign key: `property_id -> properties(id)` on delete `CASCADE`
+- There is intentionally no uniqueness constraint on `property_id`; one
+  property may have multiple property-first runs
+
+Checks:
+- `status` must be one of `pending`, `running`, `completed`, or `failed`
+- `progress_done >= 0`
+- `progress_total > 0`
+- `progress_done <= progress_total`
+
+Indexes:
+- `idx_property_first_runs_property_id` on `property_id`
+- `idx_property_first_runs_status_created_at` on `status, created_at, id`
+
+Triggers:
+- `trg_property_first_runs_updated_at`: `BEFORE UPDATE`, keeps `updated_at`
+  current
+
+## `public.property_first_results`
+
+| # | Column | Type | Nullable | Default |
+| --- | --- | --- | --- | --- |
+| 1 | `id` | `bigint` | No | `GENERATED ALWAYS AS IDENTITY` |
+| 2 | `run_id` | `bigint` | No | - |
+| 3 | `property_id` | `uuid` | No | - |
+| 4 | `requirement_id` | `uuid` | No | - |
+| 5 | `matching_configuration_snapshot` | `jsonb` | No | - |
+| 6 | `result_status` | `text` | No | `'pending'::text` |
+| 7 | `hard_gate_passed` | `boolean` | Yes | - |
+| 8 | `hard_gate_rejected_by` | `text[]` | No | `'{}'::text[]` |
+| 9 | `hard_gates` | `jsonb` | No | `'[]'::jsonb` |
+| 10 | `overall_score` | `double precision` | Yes | - |
+| 11 | `locality_fit_score` | `match_score` | Yes | - |
+| 12 | `locality_fit_score_confidence` | `match_confidence` | Yes | - |
+| 13 | `micro_location_fit_score` | `match_score` | Yes | - |
+| 14 | `micro_location_fit_score_confidence` | `match_confidence` | Yes | - |
+| 15 | `transport_proximity_fit_score` | `match_score` | Yes | - |
+| 16 | `transport_proximity_fit_score_confidence` | `match_confidence` | Yes | - |
+| 17 | `demand_signal_fit_score` | `match_score` | Yes | - |
+| 18 | `demand_signal_fit_score_confidence` | `match_confidence` | Yes | - |
+| 19 | `property_size_fit_score` | `match_score` | Yes | - |
+| 20 | `property_size_fit_score_confidence` | `match_confidence` | Yes | - |
+| 21 | `outside_space_fit_score` | `match_score` | Yes | - |
+| 22 | `outside_space_fit_score_confidence` | `match_confidence` | Yes | - |
+| 23 | `site_footprint_fit_score` | `match_score` | Yes | - |
+| 24 | `site_footprint_fit_score_confidence` | `match_confidence` | Yes | - |
+| 25 | `parking_space_fit_score` | `match_score` | Yes | - |
+| 26 | `parking_space_fit_score_confidence` | `match_confidence` | Yes | - |
+| 27 | `building_type_fit_score` | `match_score` | Yes | - |
+| 28 | `building_type_fit_score_confidence` | `match_confidence` | Yes | - |
+| 29 | `use_class_fit_score` | `match_score` | Yes | - |
+| 30 | `use_class_fit_score_confidence` | `match_confidence` | Yes | - |
+| 31 | `planning_restriction_fit_score` | `match_score` | Yes | - |
+| 32 | `planning_restriction_fit_score_confidence` | `match_confidence` | Yes | - |
+| 33 | `current_use_fit_score` | `match_score` | Yes | - |
+| 34 | `current_use_fit_score_confidence` | `match_confidence` | Yes | - |
+| 35 | `occupational_status_fit_score` | `match_score` | Yes | - |
+| 36 | `occupational_status_fit_score_confidence` | `match_confidence` | Yes | - |
+| 37 | `conversion_complexity_fit_score` | `match_score` | Yes | - |
+| 38 | `conversion_complexity_fit_score_confidence` | `match_confidence` | Yes | - |
+| 39 | `detailed_scores` | `jsonb` | No | `'{}'::jsonb` |
+| 40 | `failed_mandatory_criteria` | `text[]` | No | `'{}'::text[]` |
+| 41 | `error` | `text` | Yes | - |
+| 42 | `evaluated_property_updated_at` | `timestamp with time zone` | Yes | - |
+| 43 | `evaluated_requirement_updated_at` | `timestamp with time zone` | Yes | - |
+| 44 | `created_at` | `timestamp with time zone` | No | `now()` |
+| 45 | `updated_at` | `timestamp with time zone` | No | `now()` |
+
+Keys and relationships:
+- Primary key: `id`
+- Unique: `property_first_results_run_requirement_unique` on
+  `(run_id, requirement_id)`
+- Composite foreign key: `(run_id, property_id) -> property_first_runs(id,
+  property_id)` on delete `CASCADE`
+- Foreign key: `requirement_id -> requirements(id)` on delete `RESTRICT`
+
+Checks:
+- `result_status` must be one of `pending`, `qualified`,
+  `hard_gate_rejected`, `mandatory_criteria_rejected`, or
+  `ai_scoring_failed`
+- `overall_score` is nullable and, when present, must be from `0` through `100`
+- Every criterion score uses the `match_score` domain (`0` through `10`)
+- Every confidence uses the `match_confidence` domain (`0` through `1`)
+
+Frozen workload:
+- One pending row is created for every eligible requirement in the run's
+  initial transaction
+- `matching_configuration_snapshot` stores the validated equal-weight
+  property-first configuration, independently from later requirement changes
+- `trg_property_first_results_keep_workload_frozen` prevents updates to the
+  run, property, requirement, or configuration snapshot on an existing result
+
+Indexes:
+- `idx_property_first_results_run_status` on `run_id, result_status`
+- `idx_property_first_results_requirement_id` on `requirement_id`
+
+Qualified-only read boundary:
+- `public.qualified_property_first_results` exposes rows from
+  `public.property_first_results` where `result_status = 'qualified'`
+- Worker and audit operations continue to use the base result table
+
+Triggers:
+- `trg_property_first_results_updated_at`: `BEFORE UPDATE`, keeps `updated_at`
+  current
+- `trg_property_first_results_keep_workload_frozen`: `BEFORE UPDATE`, keeps
+  each result's workload identity and configuration snapshot immutable
