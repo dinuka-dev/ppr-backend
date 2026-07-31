@@ -1,10 +1,22 @@
 import asyncio
 import inspect
 from datetime import datetime
-from match import matching
-from configuration_adjustment import configuration_adjustment
-from normalize import normalize_requirements, normalize_properties
+
 from agents import configure_observability
+from configuration_adjustment import configuration_adjustment
+from match import matching
+from normalize import normalize_requirements, normalize_properties
+from property_first.worker import poll_property_first_runs
+
+
+RECURRING_JOBS = (
+    ("matching_job", matching),
+    ("property_first_matching_job", poll_property_first_runs),
+    ("configuration_adjustment_job", configuration_adjustment),
+    ("normalize_requirements_job", normalize_requirements),
+    ("normalize_properties_job", normalize_properties),
+)
+
 
 async def run_every_after_finish(name, func, delay_seconds=120):
     while True:
@@ -27,17 +39,13 @@ async def run_every_after_finish(name, func, delay_seconds=120):
 
 
 async def main():
-    jobs = [
-        ("matching_job", matching),
-        ("configuration_adjustment_job", configuration_adjustment),
-        ("normalize_requirements_job", normalize_requirements),
-        ("normalize_properties_job", normalize_properties)
-    ]
-
     await asyncio.gather(
-        *(run_every_after_finish(name, func, 120) for name, func in jobs)
+        *(
+            run_every_after_finish(name, func, 120)
+            for name, func in RECURRING_JOBS
+        )
     )
-    
+
 
 if __name__ == "__main__":
     # configure_observability()

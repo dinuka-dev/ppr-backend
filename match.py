@@ -7,6 +7,10 @@ from agents import configure_observability
 from approved_matching_configuration import (
     parse_approved_matching_configuration,
 )
+from scoring.concurrency import (
+    PROCESS_SCORING_LIMITER,
+    ScoringConcurrencyLimiter,
+)
 from scoring.gates import evaluate_hard_gates
 from scoring.pair_evaluator import (
     PairEvaluation,
@@ -17,7 +21,6 @@ from scoring.qualification import MatchResultStatus
 from utils.utils import build_matching_score_data, calculate_weighted_score
 
 
-MATCHING_CONCURRENCY = 5
 RequirementFirstPairEvaluator = Callable[
     [dict[str, Any]],
     Awaitable[PairEvaluation],
@@ -77,13 +80,15 @@ def _build_requirement_first_score_row(
     return data
 
 
-async def run_matching_task(task: dict = None):
+async def run_matching_task(
+    task: dict = None,
+    *,
+    scoring_limiter: ScoringConcurrencyLimiter = PROCESS_SCORING_LIMITER,
+):
     # Step 0: Prepare task data
     task_id = task.get("id", None)
     requirement_id = task.get("requirement_id", None)
     property_ids = task.get("property_ids", [])
-    semaphore = asyncio.Semaphore(MATCHING_CONCURRENCY)
-
     # Step 1: Update task status to "running" in DB
     utils.db.update_matching_task_status(task_id, "running")
 
@@ -130,7 +135,7 @@ async def run_matching_task(task: dict = None):
                     property_record["id"],
                 )
 
-            async with semaphore:
+            async with scoring_limiter.scoring_slot():
                 return await evaluate_property_requirement_pair(
                     property_record,
                     requirement,
@@ -289,7 +294,10 @@ async def _evaluate_property_with_identity(
     return property_record, await evaluator(property_record)
 
 
-async def matching():
+async def matching(
+    *,
+    scoring_limiter: ScoringConcurrencyLimiter = PROCESS_SCORING_LIMITER,
+):
     pending_tasks = utils.db.get_matching_tasks_by_status(
         "pending",
         task_type="normal",
@@ -300,7 +308,10 @@ async def matching():
     if not pending_tasks:
         return
 
-    await run_matching_task(pending_tasks[0])
+    await run_matching_task(
+        pending_tasks[0],
+        scoring_limiter=scoring_limiter,
+    )
 
 
 if __name__ == "__main__":

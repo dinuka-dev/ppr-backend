@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -11,6 +12,10 @@ from approved_matching_configuration import (
 )
 from matching_criteria import CRITERION_SCORE_FIELDS
 from property_first import database
+from scoring.concurrency import (
+    PROCESS_SCORING_LIMITER,
+    ScoringConcurrencyLimiter,
+)
 from scoring.pair_evaluator import (
     PairEvaluation,
     evaluate_property_requirement_pair,
@@ -77,6 +82,7 @@ async def process_property_first_run(
     run_id: int,
     *,
     pair_evaluator: PropertyFirstPairEvaluator | None = None,
+    scoring_limiter: ScoringConcurrencyLimiter = PROCESS_SCORING_LIMITER,
 ) -> str:
     """Evaluate and durably persist every pending pair in one frozen run.
 
@@ -93,16 +99,17 @@ async def process_property_first_run(
         work = database.load_property_first_run_work(run_id)
         property_record = work["property"]
 
-        for pending_result in work["pending_results"]:
+        async def evaluate_and_persist(pending_result: dict[str, Any]) -> None:
             requirement_record = pending_result["requirement"]
             matching_configuration = parse_approved_matching_configuration(
                 pending_result["matching_configuration_snapshot"]
             )
-            evaluation = await pair_evaluator(
-                property_record,
-                requirement_record,
-                matching_configuration,
-            )
+            async with scoring_limiter.scoring_slot():
+                evaluation = await pair_evaluator(
+                    property_record,
+                    requirement_record,
+                    matching_configuration,
+                )
             terminal_result_data = _build_terminal_result_data(
                 evaluation,
                 property_record,
@@ -114,6 +121,23 @@ async def process_property_first_run(
                 terminal_result_data,
             )
 
+        evaluation_tasks = [
+            asyncio.create_task(evaluate_and_persist(pending_result))
+            for pending_result in work["pending_results"]
+        ]
+        try:
+            for completed_task in asyncio.as_completed(evaluation_tasks):
+                await completed_task
+        finally:
+            for evaluation_task in evaluation_tasks:
+                if not evaluation_task.done():
+                    evaluation_task.cancel()
+            if evaluation_tasks:
+                await asyncio.gather(
+                    *evaluation_tasks,
+                    return_exceptions=True,
+                )
+
         database.complete_property_first_run(run_id)
         return "completed"
     except Exception as error:
@@ -124,6 +148,7 @@ async def process_property_first_run(
 async def poll_property_first_runs(
     *,
     pair_evaluator: PropertyFirstPairEvaluator | None = None,
+    scoring_limiter: ScoringConcurrencyLimiter = PROCESS_SCORING_LIMITER,
 ) -> str:
     """Claim and process no more than one predictably selected run."""
 
@@ -134,4 +159,5 @@ async def poll_property_first_runs(
     return await process_property_first_run(
         int(selected_run["id"]),
         pair_evaluator=pair_evaluator,
+        scoring_limiter=scoring_limiter,
     )

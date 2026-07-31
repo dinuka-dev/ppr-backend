@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
@@ -8,6 +9,7 @@ from property_first.worker import (
     poll_property_first_runs,
     process_property_first_run,
 )
+from scoring.concurrency import ScoringConcurrencyLimiter
 from scoring.gates import GateResult, HardGateEvaluation
 from scoring.pair_evaluator import PairEvaluation
 from scoring.qualification import MatchResultStatus
@@ -109,6 +111,76 @@ def frozen_work(requirement_ids: list[str]) -> dict:
 
 
 class PropertyFirstRunWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pairs_overlap_with_bounded_immediate_persistence(self):
+        work = frozen_work(["first", "second", "third", "fourth"])
+        scoring_limiter = ScoringConcurrencyLimiter(2)
+        allow_remaining_to_finish = asyncio.Event()
+        events = []
+        active_evaluations = 0
+        maximum_active_evaluations = 0
+
+        async def evaluator(_property, requirement, _configuration):
+            nonlocal active_evaluations, maximum_active_evaluations
+
+            requirement_id = requirement["id"]
+            active_evaluations += 1
+            maximum_active_evaluations = max(
+                maximum_active_evaluations,
+                active_evaluations,
+            )
+            events.append(("started", requirement_id))
+            try:
+                if requirement_id == "first":
+                    await asyncio.sleep(0)
+                else:
+                    await allow_remaining_to_finish.wait()
+                events.append(("finished", requirement_id))
+                return scored_evaluation(
+                    requirement_id,
+                    MatchResultStatus.QUALIFIED,
+                    overall_score=80.0,
+                )
+            finally:
+                active_evaluations -= 1
+
+        def persist_result(_run_id, result_id, _result_data):
+            requirement_id = work["pending_results"][result_id - 101][
+                "requirement"
+            ]["id"]
+            events.append(("persisted", requirement_id))
+            if requirement_id == "first":
+                allow_remaining_to_finish.set()
+            return result_id - 100
+
+        with patch(
+            "property_first.worker.database.mark_property_first_run_running"
+        ), patch(
+            "property_first.worker.database.load_property_first_run_work",
+            return_value=work,
+        ), patch(
+            "property_first.worker.database.persist_terminal_property_first_result",
+            side_effect=persist_result,
+        ) as persist_terminal_result, patch(
+            "property_first.worker.database.complete_property_first_run"
+        ) as complete_run, patch(
+            "property_first.worker.database.fail_property_first_run"
+        ) as fail_run:
+            final_status = await process_property_first_run(
+                41,
+                pair_evaluator=evaluator,
+                scoring_limiter=scoring_limiter,
+            )
+
+        self.assertEqual(final_status, "completed")
+        self.assertEqual(maximum_active_evaluations, 2)
+        self.assertEqual(persist_terminal_result.call_count, 4)
+        self.assertLess(
+            events.index(("persisted", "first")),
+            events.index(("finished", "second")),
+        )
+        complete_run.assert_called_once_with(41)
+        fail_run.assert_not_called()
+
     async def test_persists_all_four_terminal_outcomes_and_completes(self):
         work = frozen_work(
             ["qualified", "hard-gate", "mandatory", "ai-failed"]
@@ -408,6 +480,8 @@ class PropertyFirstPollingTests(unittest.IsolatedAsyncioTestCase):
         async def evaluator(_property, _requirement, _configuration):
             raise AssertionError("The processing boundary is mocked")
 
+        scoring_limiter = ScoringConcurrencyLimiter(2)
+
         with patch(
             "property_first.worker.database.claim_next_property_first_run",
             return_value=selected_run,
@@ -417,6 +491,7 @@ class PropertyFirstPollingTests(unittest.IsolatedAsyncioTestCase):
         ) as process_run:
             status = await poll_property_first_runs(
                 pair_evaluator=evaluator,
+                scoring_limiter=scoring_limiter,
             )
 
         self.assertEqual(status, "completed")
@@ -424,6 +499,7 @@ class PropertyFirstPollingTests(unittest.IsolatedAsyncioTestCase):
         process_run.assert_awaited_once_with(
             52,
             pair_evaluator=evaluator,
+            scoring_limiter=scoring_limiter,
         )
 
     async def test_idle_polling_cycle_does_not_process_a_run(self):

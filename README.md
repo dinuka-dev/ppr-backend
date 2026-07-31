@@ -35,7 +35,23 @@ GOOGLE_MAPS_API_KEY=
 uv run python main.py
 ```
 
-Runs all four jobs continuously on a loop: normalize requirements, normalize properties, matching, and configuration adjustment.
+Runs all five jobs continuously in one backend process: normalize requirements,
+normalize properties, requirement-first matching, property-first matching, and
+configuration adjustment. Requirement-first and property-first pair scoring
+share one process-wide concurrency limit.
+
+### Run the controlled property-first database proof
+
+With the property-first schema applied to the configured test database, run:
+
+```bash
+RUN_PROPERTY_FIRST_DATABASE_CONTRACT_TESTS=1 \
+  uv run python -m unittest tests.test_property_first_end_to_end -v
+```
+
+The proof creates a two-requirement run, processes it with a deterministic
+evaluator (no live AI or map calls), verifies the persisted terminal outcomes,
+and removes its fixtures.
 
 For the complete data flow from the immutable requirement suggestion to the
 approved task snapshot, normal qualification and ranking, and stored-score
