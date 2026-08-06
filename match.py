@@ -380,5 +380,5 @@ async def matching(
 
 
 if __name__ == "__main__":
-    configure_observability()
+    # configure_observability()
     asyncio.run(matching())
