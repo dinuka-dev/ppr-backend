@@ -26,8 +26,27 @@ OperatorSpecificCriterionName = Literal[
 CriterionWeight = Literal[25, 50, 75, 100]
 CriterionSource = Literal["universal_mandatory", "ai_suggestion"]
 
-UNIVERSAL_MANDATORY_THRESHOLD = 8.0
+# Universal criteria differ in how far the available evidence can settle them,
+# so they do not share one bar. Locality, transport, and property size are
+# verifiable: a tool result or a number decides them. Micro-location and demand
+# are judgement calls that no tool fully answers, so a lower bar keeps
+# "could not be verified" from being scored as "unsuitable".
+UNIVERSAL_MANDATORY_THRESHOLDS: dict[CriterionName, float] = {
+    "locality": 8.0,
+    "micro_location": 7.0,
+    "transport": 8.0,
+    "demand": 7.0,
+    "property_size": 8.0,
+}
 AI_SUGGESTED_MANDATORY_THRESHOLD = 7.0
+
+# A stored configuration is a historical record of what was agreed for one
+# requirement, so it is validated for structural soundness rather than against
+# the current defaults. Pinning an exact value here would mean that changing a
+# default silently invalidates every configuration saved before the change.
+MIN_MANDATORY_THRESHOLD = 1.0
+MAX_MANDATORY_THRESHOLD = 10.0
+
 MAX_REASON_LENGTH = 160
 UNIVERSAL_WEIGHT_REASON = (
     "Universal mandatory criteria always have maximum ranking influence."
@@ -264,7 +283,13 @@ class MatchingCriterionConfiguration(BaseModel):
 
     @model_validator(mode="after")
     def validate_complete_entry(self) -> Self:
-        """Keep source, criterion, and mandatory fields mutually consistent."""
+        """Keep source, criterion, and mandatory fields mutually consistent.
+
+        This checks that an entry is structurally sound and safe to use, not
+        that it repeats the current defaults. Defaults belong to the moment a
+        configuration is built, so a configuration saved under an earlier
+        default stays valid.
+        """
 
         if self.source == "universal_mandatory":
             if self.criterion not in UNIVERSAL_CRITERIA:
@@ -273,48 +298,42 @@ class MatchingCriterionConfiguration(BaseModel):
                 )
             if not self.mandatory:
                 raise ValueError("universal criteria must be mandatory")
-            if self.mandatory_threshold != UNIVERSAL_MANDATORY_THRESHOLD:
-                raise ValueError(
-                    "universal criteria must use threshold "
-                    f"{UNIVERSAL_MANDATORY_THRESHOLD}"
-                )
-            if self.weight != 100:
-                raise ValueError("universal criteria must use weight 100")
-            if self.weight_reason != UNIVERSAL_WEIGHT_REASON:
-                raise ValueError(
-                    "universal criteria must use the Python-owned weight reason"
-                )
-            expected_reason = UNIVERSAL_MANDATORY_REASONS[self.criterion]
-            if self.mandatory_reason != expected_reason:
-                raise ValueError(
-                    "universal criteria must use the Python-owned mandatory reason"
-                )
-            return self
-
-        if self.criterion not in OPERATOR_SPECIFIC_CRITERIA:
-            raise ValueError(
-                "ai_suggestion source is only valid for operator-specific criteria"
-            )
-
-        if self.mandatory:
             if self.mandatory_reason is None:
+                raise ValueError("universal criteria must carry a mandatory reason")
+        else:
+            if self.criterion not in OPERATOR_SPECIFIC_CRITERIA:
+                raise ValueError(
+                    "ai_suggestion source is only valid for operator-specific criteria"
+                )
+            if self.mandatory and self.mandatory_reason is None:
                 raise ValueError(
                     "mandatory_reason is required when mandatory is true"
                 )
-            if self.mandatory_threshold != AI_SUGGESTED_MANDATORY_THRESHOLD:
-                raise ValueError(
-                    "AI-suggested mandatory criteria must use threshold "
-                    f"{AI_SUGGESTED_MANDATORY_THRESHOLD}"
-                )
-        else:
-            if self.mandatory_reason is not None:
+            if not self.mandatory and self.mandatory_reason is not None:
                 raise ValueError(
                     "mandatory_reason must be omitted when mandatory is false"
                 )
+
+        if not self.mandatory:
             if self.mandatory_threshold is not None:
                 raise ValueError(
                     "mandatory_threshold must be omitted when mandatory is false"
                 )
+            return self
+
+        if self.mandatory_threshold is None:
+            raise ValueError(
+                "mandatory_threshold is required when mandatory is true"
+            )
+        if not (
+            MIN_MANDATORY_THRESHOLD
+            <= self.mandatory_threshold
+            <= MAX_MANDATORY_THRESHOLD
+        ):
+            raise ValueError(
+                "mandatory_threshold must be from "
+                f"{MIN_MANDATORY_THRESHOLD} through {MAX_MANDATORY_THRESHOLD}"
+            )
 
         return self
 
@@ -377,7 +396,7 @@ def build_universal_criterion_configurations(
                 weight_reason=UNIVERSAL_WEIGHT_REASON,
                 mandatory=True,
                 mandatory_reason=UNIVERSAL_MANDATORY_REASONS[criterion],
-                mandatory_threshold=UNIVERSAL_MANDATORY_THRESHOLD,
+                mandatory_threshold=UNIVERSAL_MANDATORY_THRESHOLDS[criterion],
                 source="universal_mandatory",
             )
         )

@@ -447,7 +447,9 @@ def format_user_prompt(property_data: dict[str, str], requirement_data: dict[str
         operator_req_strings.append(f"requirement_operator: {req_operator}")
         operator_req_strings.append(f"requirement_sector: {req_sector}")
         operator_req_strings.append(f"requirement_sub_sector: {req_sub_sector}")
-        operator_req_strings.append(f"requirement_building_type: {req_building_type}")
+        operator_req_strings.append(
+            f"requirement_building_type (the building form or state the operator wants, not its use): {req_building_type}"
+        )
         operator_req_strings.append(f"requirement_size_raw_text: {req_size_raw_text}")
         operator_req_strings.append(f"requirement_size_required: {req_size_required}")
         operator_req_strings.append(f"requirement_target_size_sqft: {req_target_size_sqft}")
@@ -504,7 +506,9 @@ def format_user_prompt(property_data: dict[str, str], requirement_data: dict[str
         operator_req_strings.append(f"requirement_operator: {req_operator}")
         operator_req_strings.append(f"requirement_sector: {req_sector}")
         operator_req_strings.append(f"requirement_sub_sector: {req_sub_sector}")
-        operator_req_strings.append(f"requirement_building_type: {req_building_type}")
+        operator_req_strings.append(
+            f"requirement_building_type (the building form or state the operator wants, not its use): {req_building_type}"
+        )
         operator_req_strings.append(f"requirement_servicing: {req_servicing}")
         operator_req_strings.append(f"requirement_freehold_leasehold: {req_freehold_leasehold}")
 

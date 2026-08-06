@@ -622,9 +622,12 @@ class AreaPlaceInsightsRequest(BaseModel):
             `places/ChIJdd4hrwug2EcRmSrV3Vo6llI`.
         custom_polygon: Optional polygon described as an ordered list of points.
         insights: Aggregate outputs to compute.
-        included_types: Optional included place types.
-        included_primary_types: Optional included primary place types.
-        operating_statuses: Optional operating-status filters.
+        included_types: Included place types. Required unless
+            `included_primary_types` is supplied.
+        included_primary_types: Included primary place types. Required unless
+            `included_types` is supplied.
+        operating_statuses: Optional operating-status filters. Omit to count
+            only operational places.
         price_levels: Optional Google price-level filters.
         min_rating: Optional minimum rating filter.
         max_rating: Optional maximum rating filter.
@@ -650,15 +653,30 @@ class AreaPlaceInsightsRequest(BaseModel):
     )
     included_types: list[str] = Field(
         default_factory=list,
-        description="Optional place types to include in the aggregate.",
+        description=(
+            "Place types to include in the aggregate. Required unless "
+            "'included_primary_types' is supplied."
+        ),
     )
     included_primary_types: list[str] = Field(
         default_factory=list,
-        description="Optional primary place types to include in the aggregate.",
+        description=(
+            "Primary place types to include in the aggregate. Required unless "
+            "'included_types' is supplied."
+        ),
     )
-    operating_statuses: list[str] = Field(
+    operating_statuses: list[
+        Literal[
+            "OPERATING_STATUS_OPERATIONAL",
+            "OPERATING_STATUS_PERMANENTLY_CLOSED",
+            "OPERATING_STATUS_TEMPORARILY_CLOSED",
+        ]
+    ] = Field(
         default_factory=list,
-        description="Optional operating-status filters.",
+        description=(
+            "Optional operating-status filters. Leave empty to count only "
+            "operational places, which is the API default."
+        ),
     )
     price_levels: list[
         Literal[

@@ -11,12 +11,11 @@ from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.retries import AsyncTenacityTransport, RetryConfig, wait_retry_after
 from pydantic_ai.capabilities import Thinking
 from tenacity import retry_if_exception_type, stop_after_attempt, wait_exponential
-from scoring.scoring_tools import build_google_maps_tools
 
 load_dotenv()
 
-DEFAULT_MODEL = "google/gemini-3-flash-preview" #"google/gemini-3-flash-preview"  "openai/gpt-5.4-mini" "x-ai/grok-4.3"
-DEFAULT_REASONING = {"effort": "high"}
+DEFAULT_MODEL = "openai/gpt-5.6-luna" #"google/gemini-3-flash-preview"  "openai/gpt-5.6-luna" "x-ai/grok-4.3"
+DEFAULT_REASONING = {"effort": "max"} # max, high, medium, low
 
 def configure_observability() -> None:
     logfire.configure(send_to_logfire="if-token-present")
@@ -111,7 +110,7 @@ def create_scoring_agent(name: str, instructions: str, output_type: Any, tools: 
 
     return Agent(
         model,
-        capabilities=[Thinking(effort="high")],
+        capabilities=[Thinking(effort="xhigh")],
         name=name,
         instructions=instructions,
         output_type=output_type,

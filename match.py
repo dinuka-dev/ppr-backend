@@ -1,5 +1,7 @@
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import utils.db
@@ -25,6 +27,60 @@ RequirementFirstPairEvaluator = Callable[
     [dict[str, Any]],
     Awaitable[PairEvaluation],
 ]
+
+
+# Set this to an absolute .json file path to enable the temporary debug dump.
+# Set it back to None to disable the dump.
+REQUIREMENT_FIRST_DEBUG_RESULTS_PATH: str | None = None
+
+
+def _save_requirement_first_debug_results(
+    *,
+    task_id: int | str | None,
+    requirement: dict[str, Any],
+    terminal_pairs: list[tuple[dict[str, Any], PairEvaluation]],
+) -> None:
+    """Save hard-gate survivors from one requirement-first matching run."""
+
+    if REQUIREMENT_FIRST_DEBUG_RESULTS_PATH is None:
+        return
+
+    results = []
+    for property_record, evaluation in terminal_pairs:
+        if not evaluation.hard_gate_evaluation.keep:
+            continue
+
+        results.append(
+            {
+                "property": property_record,
+                "result_status": evaluation.result_status.value,
+                "overall_score": evaluation.overall_score,
+                "failed_mandatory_criteria": list(
+                    evaluation.failed_mandatory_criteria
+                ),
+                "hard_gates": evaluation.hard_gate_evaluation.to_dict(),
+                "scores": evaluation.detailed_scores,
+                "error": evaluation.error,
+            }
+        )
+
+    debug_data = {
+        "run_id": task_id,
+        **requirement,
+        "results": results,
+    }
+    output_path = Path(REQUIREMENT_FIRST_DEBUG_RESULTS_PATH)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as output_file:
+        json.dump(
+            debug_data,
+            output_file,
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
+
+    print(f"Saved requirement-first debug results to {output_path}")
 
 
 async def score_a_property(req_id: str, prop_id: str):
@@ -229,6 +285,15 @@ async def run_matching_task(
         print(f"Total Selected Properties: {total_properties}")
         print(f"Hard Gates Failed: {hard_gate_failure_count}")
         print(f"Failed to Score: {completely_failed_count}")
+
+        try:
+            _save_requirement_first_debug_results(
+                task_id=task_id,
+                requirement=requirement,
+                terminal_pairs=terminal_pairs,
+            )
+        except Exception as error:
+            print(f"Could not save requirement-first debug results: {error}")
 
         mandatory_threshold_failure_count = 0
         qualified_match_count = 0

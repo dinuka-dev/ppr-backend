@@ -9,10 +9,11 @@ from normalization.matching_configuration import (
     MAX_REASON_LENGTH,
     OPERATOR_SPECIFIC_CRITERIA,
     UNIVERSAL_CRITERIA,
-    UNIVERSAL_MANDATORY_THRESHOLD,
+    UNIVERSAL_MANDATORY_THRESHOLDS,
     UNIVERSAL_MANDATORY_REASONS,
     UNIVERSAL_WEIGHT_REASON,
     MatchingConfigurationSuggestions,
+    MatchingCriterionConfiguration,
     merge_matching_configuration,
 )
 
@@ -88,7 +89,16 @@ class MatchingConfigurationTests(unittest.TestCase):
             self.assertEqual(set(entry), expected_fields)
 
     def test_universal_entries_have_fixed_python_owned_values(self):
-        self.assertEqual(UNIVERSAL_MANDATORY_THRESHOLD, 8.0)
+        self.assertEqual(
+            UNIVERSAL_MANDATORY_THRESHOLDS,
+            {
+                "locality": 8.0,
+                "micro_location": 7.0,
+                "transport": 8.0,
+                "demand": 7.0,
+                "property_size": 8.0,
+            },
+        )
 
         first_configuration = merge_matching_configuration(valid_suggestion_data())
         second_configuration = merge_matching_configuration(valid_suggestion_data())
@@ -102,7 +112,7 @@ class MatchingConfigurationTests(unittest.TestCase):
             self.assertEqual(entry.source, "universal_mandatory")
             self.assertEqual(
                 entry.mandatory_threshold,
-                UNIVERSAL_MANDATORY_THRESHOLD,
+                UNIVERSAL_MANDATORY_THRESHOLDS[entry.criterion],
             )
             self.assertEqual(entry.weight, 100)
             self.assertEqual(entry.weight_reason, UNIVERSAL_WEIGHT_REASON)
@@ -300,6 +310,60 @@ class MatchingConfigurationTests(unittest.TestCase):
 
         self.assertTrue(parking_configuration.mandatory)
         self.assertEqual(parking_configuration.weight, 75)
+
+    def test_a_configuration_saved_under_an_earlier_default_stays_valid(self):
+        """Tuning a default must not invalidate already-stored configurations."""
+
+        superseded_universal_entry = {
+            "criterion": "demand",
+            "weight": 100,
+            "weight_reason": "An earlier wording for the ranking influence.",
+            "mandatory": True,
+            "mandatory_reason": "An earlier wording for the mandatory reason.",
+            # The default in force when this entry was saved.
+            "mandatory_threshold": 8.0,
+            "source": "universal_mandatory",
+        }
+
+        entry = MatchingCriterionConfiguration.model_validate(
+            superseded_universal_entry
+        )
+
+        self.assertEqual(entry.mandatory_threshold, 8.0)
+        self.assertNotEqual(
+            entry.mandatory_threshold,
+            UNIVERSAL_MANDATORY_THRESHOLDS["demand"],
+        )
+
+    def test_thresholds_outside_the_usable_range_are_still_rejected(self):
+        for threshold in (0.0, 10.5, -1.0):
+            with self.subTest(threshold=threshold):
+                with self.assertRaises(ValidationError):
+                    MatchingCriterionConfiguration.model_validate(
+                        {
+                            "criterion": "demand",
+                            "weight": 100,
+                            "weight_reason": UNIVERSAL_WEIGHT_REASON,
+                            "mandatory": True,
+                            "mandatory_reason": UNIVERSAL_MANDATORY_REASONS["demand"],
+                            "mandatory_threshold": threshold,
+                            "source": "universal_mandatory",
+                        }
+                    )
+
+    def test_a_mandatory_criterion_without_a_threshold_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            MatchingCriterionConfiguration.model_validate(
+                {
+                    "criterion": "demand",
+                    "weight": 100,
+                    "weight_reason": UNIVERSAL_WEIGHT_REASON,
+                    "mandatory": True,
+                    "mandatory_reason": UNIVERSAL_MANDATORY_REASONS["demand"],
+                    "mandatory_threshold": None,
+                    "source": "universal_mandatory",
+                }
+            )
 
     def test_each_required_suggestion_field_is_enforced(self):
         for field_name in ("weight", "weight_reason", "mandatory"):

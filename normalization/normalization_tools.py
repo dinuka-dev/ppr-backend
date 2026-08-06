@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from scoring.scoring_tools import GoogleMapsClient, GoogleMapsAPIError
+from scoring.scoring_tools_optimized import GoogleMapsClient, GoogleMapsAPIError
 
 DEFAULT_LIMIT = 3
 
