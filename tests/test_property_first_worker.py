@@ -66,7 +66,11 @@ def scored_evaluation(
     )
 
 
-def frozen_work(requirement_ids: list[str]) -> dict:
+def frozen_work(
+    requirement_ids: list[str],
+    *,
+    name: str | None = None,
+) -> dict:
     snapshot = derive_equal_weight_configuration(
         suggested_matching_configuration()
     ).model_dump(mode="json")
@@ -76,6 +80,7 @@ def frozen_work(requirement_ids: list[str]) -> dict:
         "run": {
             "id": 41,
             "property_id": "property-1",
+            "name": name,
             "status": "running",
             "progress_done": 0,
             "progress_total": len(requirement_ids),
@@ -395,7 +400,10 @@ class PropertyFirstRunWorkerTests(unittest.IsolatedAsyncioTestCase):
             requirement_first_mock.assert_not_called()
 
     async def test_resuming_a_partly_completed_run_evaluates_only_pending_pairs(self):
-        work = frozen_work(["remaining-1", "remaining-2"])
+        work = frozen_work(
+            ["remaining-1", "remaining-2"],
+            name="Bristol August sweep",
+        )
         work["run"]["progress_done"] = 2
         work["run"]["progress_total"] = 4
         evaluated_requirement_ids = []
@@ -435,6 +443,8 @@ class PropertyFirstRunWorkerTests(unittest.IsolatedAsyncioTestCase):
             [call.args[1] for call in persist_result.call_args_list],
             [101, 102],
         )
+        for call in persist_result.call_args_list:
+            self.assertNotIn("name", call.args[2])
         complete_run.assert_called_once_with(41)
         fail_run.assert_not_called()
 
@@ -474,6 +484,7 @@ class PropertyFirstPollingTests(unittest.IsolatedAsyncioTestCase):
         selected_run = {
             "id": 52,
             "property_id": "shared-property",
+            "name": "Named polling run",
             "status": "running",
         }
 

@@ -90,13 +90,16 @@ class ControlledPropertyFirstEndToEndTests(unittest.IsolatedAsyncioTestCase):
         run_id = create_property_first_run(
             str(self.property_id),
             [str(requirement_id) for requirement_id in self.requirement_ids],
+            name="  Controlled named run  ",
         )
 
         async def controlled_evaluator(
-            _property_record,
+            property_record,
             requirement_record,
-            _configuration,
+            configuration,
         ):
+            self.assertNotIn("name", property_record)
+            self.assertFalse(hasattr(configuration, "name"))
             return scored_evaluation(
                 str(requirement_record["id"]),
                 MatchResultStatus.QUALIFIED,
@@ -112,10 +115,17 @@ class ControlledPropertyFirstEndToEndTests(unittest.IsolatedAsyncioTestCase):
         persisted_results = get_property_first_results(run_id)
 
         self.assertEqual(status, "completed")
+        self.assertEqual(persisted_run["name"], "Controlled named run")
         self.assertEqual(persisted_run["status"], "completed")
         self.assertEqual(persisted_run["progress_done"], 2)
         self.assertEqual(persisted_run["progress_total"], 2)
         self.assertEqual(len(persisted_results), 2)
+        for persisted_result in persisted_results:
+            self.assertNotIn("name", persisted_result)
+            self.assertNotIn(
+                "name",
+                persisted_result["matching_configuration_snapshot"],
+            )
         self.assertEqual(
             {result["result_status"] for result in persisted_results},
             {"qualified"},

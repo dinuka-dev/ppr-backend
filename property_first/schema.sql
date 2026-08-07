@@ -4,6 +4,7 @@ create table public.property_first_runs (
     id bigint generated always as identity primary key,
     property_id uuid not null
         references public.properties(id) on delete cascade,
+    name text,
     status text not null default 'pending',
     progress_done integer not null default 0,
     progress_total integer not null,

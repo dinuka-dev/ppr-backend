@@ -38,12 +38,15 @@ def _unique_requirement_ids(requirement_ids: Collection[str]) -> list[str]:
 def create_property_first_run(
     property_id: str,
     requirement_ids: Collection[str],
+    *,
+    name: str | None = None,
 ) -> int:
     """Atomically freeze one property's eligible requirement workload.
 
     Requirements which are missing, unnormalized, lack a suggestion, or have
     an invalid suggestion are excluded. A run is committed only when the
-    property exists and at least one eligible result can be created.
+    property exists and at least one eligible result can be created. Optional
+    names are trimmed and blank names are stored as null metadata on the run.
     """
 
     if not property_id:
@@ -51,6 +54,7 @@ def create_property_first_run(
     if requirement_ids is None:
         raise PropertyFirstRunCreationError("requirement_ids is required")
 
+    normalized_name = None if name is None else name.strip() or None
     requested_requirement_ids = _unique_requirement_ids(requirement_ids)
     connection = db_connection()
 
@@ -115,14 +119,15 @@ def create_property_first_run(
                 """
                 INSERT INTO property_first_runs (
                     property_id,
+                    name,
                     status,
                     progress_done,
                     progress_total
                 )
-                VALUES (%s, 'pending', 0, %s)
+                VALUES (%s, %s, 'pending', 0, %s)
                 RETURNING id;
                 """,
-                (property_id, len(frozen_results)),
+                (property_id, normalized_name, len(frozen_results)),
             )
             run_id = int(cursor.fetchone()["id"])
 

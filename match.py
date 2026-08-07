@@ -31,7 +31,7 @@ RequirementFirstPairEvaluator = Callable[
 
 # Set this to an absolute .json file path to enable the temporary debug dump.
 # Set it back to None to disable the dump.
-REQUIREMENT_FIRST_DEBUG_RESULTS_PATH: str | None = None
+REQUIREMENT_FIRST_DEBUG_RESULTS_PATH: str | None = "/Users/dinuka/Desktop/test-run-2.json"
 
 
 def _save_requirement_first_debug_results(

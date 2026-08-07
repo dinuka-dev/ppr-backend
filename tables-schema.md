@@ -310,12 +310,13 @@ Triggers:
 | --- | --- | --- | --- | --- |
 | 1 | `id` | `bigint` | No | `GENERATED ALWAYS AS IDENTITY` |
 | 2 | `property_id` | `uuid` | No | - |
-| 3 | `status` | `text` | No | `'pending'::text` |
-| 4 | `progress_done` | `integer` | No | `0` |
-| 5 | `progress_total` | `integer` | No | - |
-| 6 | `error` | `text` | Yes | - |
-| 7 | `created_at` | `timestamp with time zone` | No | `now()` |
-| 8 | `updated_at` | `timestamp with time zone` | No | `now()` |
+| 3 | `name` | `text` | Yes | - |
+| 4 | `status` | `text` | No | `'pending'::text` |
+| 5 | `progress_done` | `integer` | No | `0` |
+| 6 | `progress_total` | `integer` | No | - |
+| 7 | `error` | `text` | Yes | - |
+| 8 | `created_at` | `timestamp with time zone` | No | `now()` |
+| 9 | `updated_at` | `timestamp with time zone` | No | `now()` |
 
 Keys and relationships:
 - Primary key: `id`
@@ -324,6 +325,8 @@ Keys and relationships:
 - Foreign key: `property_id -> properties(id)` on delete `CASCADE`
 - There is intentionally no uniqueness constraint on `property_id`; one
   property may have multiple property-first runs
+- `name` is optional human-readable metadata; existing unnamed runs remain
+  valid and the numeric `id` remains the run identity
 
 Checks:
 - `status` must be one of `pending`, `running`, `completed`, or `failed`

@@ -77,6 +77,7 @@ class PropertyFirstRunCreationTests(unittest.TestCase):
             run_id = create_property_first_run(
                 "property-1",
                 ["requirement-1", "requirement-2"],
+                name="  Bristol August sweep  ",
             )
 
         self.assertEqual(run_id, 71)
@@ -86,7 +87,11 @@ class PropertyFirstRunCreationTests(unittest.TestCase):
 
         run_sql, run_values = self.cursor.execute.call_args_list[2].args
         self.assertIn("INSERT INTO property_first_runs", run_sql)
-        self.assertEqual(run_values, ("property-1", 2))
+        self.assertIn("name", run_sql)
+        self.assertEqual(
+            run_values,
+            ("property-1", "Bristol August sweep", 2),
+        )
 
         result_values = execute_values.call_args.args[2]
         self.assertEqual(len(result_values), 2)
@@ -99,6 +104,7 @@ class PropertyFirstRunCreationTests(unittest.TestCase):
             self.assertEqual(row[1], "property-1")
             self.assertEqual(row[4], "pending")
             snapshot = row[3].adapted
+            self.assertNotIn("name", snapshot)
             self.assertEqual(snapshot["version"], 1)
             self.assertEqual(len(snapshot["criteria"]), 14)
             self.assertTrue(
@@ -155,8 +161,39 @@ class PropertyFirstRunCreationTests(unittest.TestCase):
         self.assertEqual(result_values[0][2], "valid")
         self.assertEqual(
             self.cursor.execute.call_args_list[2].args[1],
-            ("property-1", 1),
+            ("property-1", None, 1),
         )
+
+    def test_blank_name_is_persisted_as_null(self):
+        self.cursor.fetchone.side_effect = [
+            {"id": "property-1"},
+            {"id": 75},
+        ]
+        self.cursor.fetchall.return_value = [
+            {
+                "id": "requirement-1",
+                "suggested_matching_configuration": (
+                    suggested_matching_configuration()
+                ),
+            }
+        ]
+
+        with patch(
+            "property_first.database.db_connection",
+            return_value=self.connection,
+        ), patch(
+            "property_first.database.execute_values",
+            return_value=[(903,)],
+        ):
+            run_id = create_property_first_run(
+                "property-1",
+                ["requirement-1"],
+                name="   ",
+            )
+
+        self.assertEqual(run_id, 75)
+        run_values = self.cursor.execute.call_args_list[2].args[1]
+        self.assertEqual(run_values, ("property-1", None, 1))
 
     def test_duplicate_requested_ids_create_one_result(self):
         self.cursor.fetchone.side_effect = [

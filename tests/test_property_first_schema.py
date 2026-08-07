@@ -70,14 +70,16 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
         )
         return self.cursor.fetchone()[0]
 
-    def _insert_run(self, total=1):
+    def _insert_run(self, total=1, name=None):
         self.cursor.execute(
             """
-            INSERT INTO property_first_runs (property_id, progress_total)
-            VALUES (%s, %s)
+            INSERT INTO property_first_runs (
+                property_id, name, progress_total
+            )
+            VALUES (%s, %s, %s)
             RETURNING id;
             """,
-            (self.property_id, total),
+            (self.property_id, name, total),
         )
         return self.cursor.fetchone()[0]
 
@@ -183,10 +185,55 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
         )
         self.assertEqual(self.cursor.fetchone()[0], 2)
 
+    def test_run_name_is_nullable_and_not_copied_to_results(self):
+        named_run_id = self._insert_run(name="Bristol August sweep")
+        unnamed_run_id = self._insert_run()
+        named_result_id = self._insert_result(
+            named_run_id,
+            self.requirement_ids[0],
+        )
+
+        self.cursor.execute(
+            """
+            SELECT id, name
+            FROM property_first_runs
+            WHERE id = ANY(%s)
+            ORDER BY id;
+            """,
+            ([named_run_id, unnamed_run_id],),
+        )
+        self.assertEqual(
+            self.cursor.fetchall(),
+            [
+                (named_run_id, "Bristol August sweep"),
+                (unnamed_run_id, None),
+            ],
+        )
+
+        self.cursor.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'property_first_results'
+              AND column_name = 'name';
+            """
+        )
+        self.assertEqual(self.cursor.fetchall(), [])
+        self.cursor.execute(
+            """
+            SELECT matching_configuration_snapshot
+            FROM property_first_results
+            WHERE id = %s;
+            """,
+            (named_result_id,),
+        )
+        self.assertNotIn("name", self.cursor.fetchone()[0])
+
     def test_scheduling_prefers_oldest_running_then_oldest_pending_run(self):
         pending_run_id = self._insert_run()
         self._insert_result(pending_run_id, self.requirement_ids[0])
-        oldest_running_run_id = self._insert_run()
+        oldest_running_run_id = self._insert_run(name="Named resumable run")
         oldest_running_result_id = self._insert_result(
             oldest_running_run_id,
             self.requirement_ids[0],
@@ -229,6 +276,7 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
         try:
             first_selected = claim_next_property_first_run()
             self.assertEqual(first_selected["id"], oldest_running_run_id)
+            self.assertEqual(first_selected["name"], "Named resumable run")
 
             self.cursor.execute(
                 """
@@ -262,6 +310,7 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
             third_selected = claim_next_property_first_run()
             self.assertEqual(third_selected["id"], pending_run_id)
             self.assertEqual(third_selected["status"], "running")
+            self.assertIsNone(third_selected["name"])
         finally:
             self.cursor.execute(
                 "DELETE FROM properties WHERE id = %s;",
