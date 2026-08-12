@@ -108,14 +108,14 @@ def normalize_tenure_type(tenure: str) -> list[str]:
     return []
 
 
-def normalize_property_trans_type(raw_trans_type: str):
+def normalize_property_trans_type(raw_trans_type: str | None):
     """
     Normalizes and formats a raw property transaction type string into a clean, standardized format.
     """
 
     quality_flags = []
     
-    raw_trans_type = raw_trans_type.lower().strip()
+    raw_trans_type = raw_trans_type.lower().strip() if raw_trans_type else ""
     if raw_trans_type == "freehold":
         transaction_type = "buy"
         tenure = "freehold"
@@ -138,7 +138,12 @@ def normalize_property_trans_type(raw_trans_type: str):
     return transaction_type, tenure, quality_flags
 
 
-def normalize_property_address(address_1: str, address_2: str, address_3: str, postal_code: str):
+def normalize_property_address(
+    address_1: str | None,
+    address_2: str | None,
+    address_3: str | None,
+    postal_code: str | None,
+):
     """
     Normalizes and formats raw address
     """
@@ -160,7 +165,10 @@ def normalize_property_address(address_1: str, address_2: str, address_3: str, p
     return full_address, non_empty_address_fields, flags
 
     
-def normalize_property_source_and_url(source: str, url: str):
+def normalize_property_source_and_url(
+    source: str | None,
+    url: str | None,
+):
     """
     Normalizes and formats source and URL fields
 
@@ -170,15 +178,18 @@ def normalize_property_source_and_url(source: str, url: str):
     """
 
     if not source or source.strip() == "":
-        if "rightmove" in url.lower():
+        if url and "rightmove" in url.lower():
             source = "rightmove"
         else:
             source = "unknown"
 
+    if url is None:
+        return source, None, None
+
     raw_url = url.strip()
     url = raw_url.split("#/?")[0]
 
-    if source == "rightmove":
+    if source == "rightmove" and url:
         listing_id = url.split("/")[-1]
     else:
         listing_id = None
@@ -186,7 +197,7 @@ def normalize_property_source_and_url(source: str, url: str):
     return source, url, listing_id
 
 
-def normalize_property_parking(raw_parking: str):
+def normalize_property_parking(raw_parking: str | None):
     """
     Normalizes and formats a raw parking data.
 
@@ -208,7 +219,17 @@ def normalize_property_parking(raw_parking: str):
     return parking
 
 
-def property_geocoding(full_address: str, coord_source: str, latitude: float | None, longitude: float | None):
+def property_geocoding(
+    full_address: str,
+    coord_source: str | None,
+    latitude: float | None,
+    longitude: float | None,
+) -> tuple[
+    tuple[float | None, float | None] | None,
+    str | None,
+    str | None,
+    list[str],
+]:
     quality_flags = []
 
     if not coord_source or coord_source.strip() == "":

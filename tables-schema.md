@@ -77,13 +77,16 @@ Triggers:
 | 2 | `name` | `text` | Yes | - |
 | 3 | `created_at` | `timestamp with time zone` | No | `now()` |
 | 4 | `updated_at` | `timestamp with time zone` | No | `now()` |
+| 5 | `batch_reference` | `text` | Yes | - |
 
 Keys and relationships:
 - Primary key: `id`
+- Unique: `properties_batches_batch_reference_key` on `batch_reference`; PostgreSQL permits multiple `NULL` values, so spreadsheet batches remain unaffected
 - Referenced by: `properties.batch_id -> properties_batches(id)` on delete `RESTRICT`
 
 Indexes:
 - `idx_properties_batches_created_at` on `created_at DESC`
+- `properties_batches_batch_reference_key` on `batch_reference`
 
 Triggers:
 - `trg_properties_batches_set_updated_at`: `BEFORE UPDATE`, keeps `updated_at` current

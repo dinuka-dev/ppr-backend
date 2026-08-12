@@ -117,6 +117,51 @@ order, and checks. See the
 [workflow guide](docs/requirement-normalization-workflow.md#running-the-live-smoke-proof-safely)
 for the scenario definitions and safety details.
 
+### Verify the deployed Rightmove-to-PPR pipeline
+
+After the frontend ingestion migration and all three services are deployed,
+run this proof deliberately from an operator machine:
+
+```bash
+RUN_RIGHTMOVE_PPR_SMOKE=1 \
+RIGHTMOVE_SMOKE_SCRAPER_RUN_URL=https://scraper.example/v1/scrapers/rightmove/run \
+RIGHTMOVE_SMOKE_SCRAPER_API_TOKEN=... \
+RIGHTMOVE_SMOKE_DATABASE_URL=postgresql://... \
+uv run python -m scripts.verify_live_rightmove_pipeline
+```
+
+Required deployment configuration:
+
+- the scraper is deployed with `DATABASE_URL`, an enabled `rightmove` source,
+  its inbound `SCRAPER_API_TOKEN`, and the frontend's full
+  `POST /api/properties/ingestion` URL in `PPR_INGESTION_URL`;
+- the scraper's outbound `PPR_INGESTION_TOKEN` exactly matches the frontend's
+  inbound `PPR_INGESTION_TOKEN`;
+- `migrations/001_create_scraper_sources.sql` and
+  `migrations/20260812_add_property_batch_reference.sql` have been applied to
+  the database named by `RIGHTMOVE_SMOKE_DATABASE_URL`;
+- the ordinary backend worker is deployed with that same database and a valid
+  `GOOGLE_MAPS_API_KEY` for listings that require geocoding.
+
+The exact `RUN_RIGHTMOVE_PPR_SMOKE=1` opt-in is mandatory and is checked before
+any connection or request. This command makes live Rightmove requests through
+the deployed scraper and writes genuine property rows through the deployed PPR
+receiver. It waits for the correlated friendly batch, observes its rows pending
+normal processing, waits for the ordinary worker, and then verifies the property
+browser query, both matching-selection directions, and the real availability
+gate. It prints only safe batch/property identifiers and counts; it never prints
+tokens, request headers, submitted batches, source diagnostics, or database
+credentials.
+
+The successful batch is deliberately retained. The proof contains no historical
+or empty-batch cleanup. It is a standalone operator command, is not called by
+the default frontend, backend, or scraper test suites, and is not suitable for
+continuous integration. Optional positive-second settings
+`RIGHTMOVE_SMOKE_INGESTION_TIMEOUT_SECONDS`,
+`RIGHTMOVE_SMOKE_NORMALIZATION_TIMEOUT_SECONDS`, and
+`RIGHTMOVE_SMOKE_POLL_INTERVAL_SECONDS` override the conservative polling
+defaults.
+
 ## Dokploy deployment
 
 This project is a background worker, not an HTTP API. Deploy it as a Dockerfile application without a domain, exposed port, or HTTP health check.
