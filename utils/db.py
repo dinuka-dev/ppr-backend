@@ -1383,19 +1383,31 @@ def get_all_requirements():
     return rows
 
 
-def get_all_properties(batch_id: int = 1):
+def get_properties_by_ingestion_run_id(ingestion_run_id: int):
     """
-    Fetch all property records filtered by batch_id.
+    Fetch the stable properties observed in one ingestion run.
 
     Args:
-        batch_id: The batch ID to query. Defaults to 1.
+        ingestion_run_id: The ingestion run to query.
 
     Returns:
         List[dict]: Properties list as RealDictCursor dictionary records.
     """
     conn = db_connection()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute("SELECT * FROM properties WHERE batch_id = %s", (batch_id,))
+    cursor.execute(
+        """
+        SELECT property.*
+        FROM properties AS property
+        WHERE EXISTS (
+            SELECT 1
+            FROM property_ingestion_run_properties AS membership
+            WHERE membership.property_id = property.id
+              AND membership.ingestion_run_id = %s
+        )
+        """,
+        (ingestion_run_id,),
+    )
     rows = cursor.fetchall()
     cursor.close()
     conn.close()
@@ -1454,27 +1466,36 @@ def get_matching_tasks_by_status(status: str, task_type: Optional[str] = "normal
     return rows
 
 
-def get_property_ids_by_batch_id(batch_id: int):
+def get_property_ids_by_ingestion_run_id(ingestion_run_id: int):
     """
-    Fetch all property IDs (UUIDs) for properties in a specific batch.
+    Fetch the stable property IDs observed in one ingestion run.
 
     Args:
-        batch_id: Batch identifier.
+        ingestion_run_id: Ingestion run identifier.
 
     Returns:
         List[str]: List of property UUID strings.
     """
     conn = db_connection()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute("SELECT id FROM properties WHERE batch_id = %s", (batch_id,))
+    cursor.execute(
+        """
+        SELECT property.id
+        FROM properties AS property
+        WHERE EXISTS (
+            SELECT 1
+            FROM property_ingestion_run_properties AS membership
+            WHERE membership.property_id = property.id
+              AND membership.ingestion_run_id = %s
+        )
+        """,
+        (ingestion_run_id,),
+    )
     rows = cursor.fetchall()
     cursor.close()
     conn.close()
-    
-    ids = []
-    for row in rows:
-        ids.append(row['id'])
-    return ids
+
+    return [row["id"] for row in rows]
 
 
 def get_requirement_by_id(req_id: str):
@@ -1565,7 +1586,7 @@ if __name__ == "__main__":
 
     # save_sample_data(["properties", "requirements"], sample_size=13)
 
-    properties = get_all_properties()
+    properties = get_properties_by_ingestion_run_id(1)
     print(f"Properties found: {len(properties)}")
     
     requirements = get_all_requirements()

@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
-from utils.db import get_all_properties, get_all_requirements
+from utils.db import get_all_requirements, get_properties_by_ingestion_run_id
 
 
 # =====================================================================
@@ -631,15 +631,17 @@ def find_candidate_properties_for_requirement(
 def find_all_candidate_pairs(
     requirements: list[dict[str, Any]] | None = None,
     properties: list[dict[str, Any]] | None = None,
-    batch_id: int = 1,
+    ingestion_run_id: int = 1,
 ) -> list[HardGateEvaluation]:
     """
     Finds and returns evaluations for all requirement-property pairs that passed all hard gates.
 
     Args:
         requirements: List of requirements to evaluate. Defaults to all requirements in DB.
-        properties: List of properties to evaluate. Defaults to all properties in DB for batch_id.
-        batch_id: Property batch ID parameter when fetching from DB.
+        properties: Properties to evaluate. Defaults to the properties
+            observed in one ingestion run.
+        ingestion_run_id: Ingestion run identifier used when fetching
+            properties.
 
     Returns:
         list[HardGateEvaluation]: Evaluations for passing pairs.
@@ -648,7 +650,7 @@ def find_all_candidate_pairs(
         requirements = get_all_requirements()
 
     if properties is None:
-        properties = get_all_properties(batch_id=batch_id)
+        properties = get_properties_by_ingestion_run_id(ingestion_run_id)
 
     evaluations: list[HardGateEvaluation] = []
 
@@ -664,15 +666,17 @@ def find_all_candidate_pairs(
 def evaluate_all_pairs(
     requirements: list[dict[str, Any]] | None = None,
     properties: list[dict[str, Any]] | None = None,
-    batch_id: int = 1,
+    ingestion_run_id: int = 1,
 ) -> list[HardGateEvaluation]:
     """
     Evaluates all requirement-property pairs, returning evaluations regardless of whether they passed.
 
     Args:
         requirements: List of requirements to evaluate. Defaults to all requirements in DB.
-        properties: List of properties to evaluate. Defaults to all properties in DB for batch_id.
-        batch_id: Property batch ID parameter when fetching from DB.
+        properties: Properties to evaluate. Defaults to the properties
+            observed in one ingestion run.
+        ingestion_run_id: Ingestion run identifier used when fetching
+            properties.
 
     Returns:
         list[HardGateEvaluation]: Evaluations for all pairs.
@@ -681,7 +685,7 @@ def evaluate_all_pairs(
         requirements = get_all_requirements()
 
     if properties is None:
-        properties = get_all_properties(batch_id=batch_id)
+        properties = get_properties_by_ingestion_run_id(ingestion_run_id)
 
     evaluations: list[HardGateEvaluation] = []
 

@@ -119,8 +119,8 @@ for the scenario definitions and safety details.
 
 ### Verify the deployed Rightmove-to-PPR pipeline
 
-After the frontend ingestion migration and all three services are deployed,
-run this proof deliberately from an operator machine:
+After all three services are deployed, run this proof deliberately from an
+operator machine:
 
 ```bash
 RUN_RIGHTMOVE_PPR_SMOKE=1 \
@@ -137,9 +137,7 @@ Required deployment configuration:
   `POST /api/properties/ingestion` URL in `PPR_INGESTION_URL`;
 - the scraper's outbound `PPR_INGESTION_TOKEN` exactly matches the frontend's
   inbound `PPR_INGESTION_TOKEN`;
-- `migrations/001_create_scraper_sources.sql` and
-  `migrations/20260812_add_property_batch_reference.sql` have been applied to
-  the database named by `RIGHTMOVE_SMOKE_DATABASE_URL`;
+- the database named by `RIGHTMOVE_SMOKE_DATABASE_URL` has the current schema;
 - the ordinary backend worker is deployed with that same database and a valid
   `GOOGLE_MAPS_API_KEY` for listings that require geocoding.
 

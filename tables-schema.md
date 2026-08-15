@@ -1,6 +1,6 @@
 # Database Table Schemas
 
-Last verified against the live database on 2026-07-31 using the connection from `.env`.
+Current live schema.
 
 Public tables found:
 - `matching_scores`
@@ -8,7 +8,8 @@ Public tables found:
 - `property_first_results`
 - `property_first_runs`
 - `properties`
-- `properties_batches`
+- `property_ingestion_runs`
+- `property_ingestion_run_properties`
 - `requirements`
 
 Public views found:
@@ -25,8 +26,8 @@ Custom domain types used in `public.matching_scores` and
 | # | Column | Type | Nullable | Default |
 | --- | --- | --- | --- | --- |
 | 1 | `id` | `uuid` | No | `gen_random_uuid()` |
-| 2 | `source` | `text` | Yes | - |
-| 3 | `listing_id` | `text` | Yes | - |
+| 2 | `source` | `text` | No | - |
+| 3 | `listing_id` | `text` | No | - |
 | 4 | `transaction_type` | `text` | Yes | - |
 | 5 | `tenure` | `text` | Yes | - |
 | 6 | `full_address` | `text` | Yes | - |
@@ -45,16 +46,17 @@ Custom domain types used in `public.matching_scores` and
 | 19 | `quality_flags` | `text[]` | Yes | `'{}'::text[]` |
 | 20 | `created_at` | `timestamp with time zone` | No | `now()` |
 | 21 | `updated_at` | `timestamp with time zone` | No | `now()` |
-| 22 | `batch_id` | `bigint` | No | - |
-| 23 | `normalized` | `boolean` | No | `false` |
+| 22 | `normalized` | `boolean` | No | `false` |
+| 23 | `first_seen_at` | `timestamp with time zone` | No | - |
+| 24 | `last_seen_at` | `timestamp with time zone` | No | - |
 
 Keys and relationships:
 - Primary key: `id`
-- Unique: `properties_source_listing_batch_id_key` on `(`source`, `listing_id`, `batch_id`)`
-- Foreign key: `batch_id -> properties_batches(id)` on delete `RESTRICT`
+- Unique: `properties_source_listing_key` on (`source`, `listing_id`)
+- Checks: `source` and `listing_id` must both be non-blank
+- A property is a stable current listing and is not owned by an ingestion run
 
 Indexes:
-- `idx_properties_batch_id` on `batch_id`
 - `idx_properties_normalized_data` using `GIN` on `normalized_data`
 - `idx_properties_postal_code` on `postal_code`
 - `idx_properties_price` on `price`
@@ -62,34 +64,65 @@ Indexes:
 - `idx_properties_raw_data` using `GIN` on `raw_data`
 - `idx_properties_sector` on `sector`
 - `idx_properties_size` on `property_size_sqft`
-- `properties_source_listing_batch_id_key` on `source, listing_id, batch_id`
+- `properties_source_listing_key` on `source, listing_id`
 - `idx_properties_status` on `status`
 - `idx_properties_sub_sector` on `sub_sector`
 
 Triggers:
 - `trg_properties_updated_at`: `BEFORE UPDATE`, keeps `updated_at` current
 
-## `public.properties_batches`
+## `public.property_ingestion_runs`
 
 | # | Column | Type | Nullable | Default |
 | --- | --- | --- | --- | --- |
 | 1 | `id` | `bigint` | No | `GENERATED ALWAYS AS IDENTITY` |
-| 2 | `name` | `text` | Yes | - |
-| 3 | `created_at` | `timestamp with time zone` | No | `now()` |
-| 4 | `updated_at` | `timestamp with time zone` | No | `now()` |
-| 5 | `batch_reference` | `text` | Yes | - |
+| 2 | `batch_reference` | `text` | No | - |
+| 3 | `source` | `text` | No | - |
+| 4 | `received_count` | `integer` | No | `0` |
+| 5 | `inserted_count` | `integer` | No | `0` |
+| 6 | `updated_count` | `integer` | No | `0` |
+| 7 | `unchanged_count` | `integer` | No | `0` |
+| 8 | `rejected_count` | `integer` | No | `0` |
+| 9 | `created_at` | `timestamp with time zone` | No | `now()` |
+| 10 | `updated_at` | `timestamp with time zone` | No | `now()` |
 
 Keys and relationships:
 - Primary key: `id`
-- Unique: `properties_batches_batch_reference_key` on `batch_reference`; PostgreSQL permits multiple `NULL` values, so spreadsheet batches remain unaffected
-- Referenced by: `properties.batch_id -> properties_batches(id)` on delete `RESTRICT`
+- Unique: `property_ingestion_runs_batch_reference_key` on `batch_reference`
+- Checks: `batch_reference` and `source` must be non-blank
+- Checks: all counts are non-negative and `received_count` equals the sum of
+  inserted, updated, unchanged, and rejected counts
+- A run records one accepted submission; it does not own property rows
 
 Indexes:
-- `idx_properties_batches_created_at` on `created_at DESC`
-- `properties_batches_batch_reference_key` on `batch_reference`
+- `idx_property_ingestion_runs_created_at` on `created_at DESC`
+- `property_ingestion_runs_batch_reference_key` on `batch_reference`
 
 Triggers:
-- `trg_properties_batches_set_updated_at`: `BEFORE UPDATE`, keeps `updated_at` current
+- `trg_property_ingestion_runs_set_updated_at`: `BEFORE UPDATE`, keeps
+  `updated_at` current
+
+## `public.property_ingestion_run_properties`
+
+| # | Column | Type | Nullable | Default |
+| --- | --- | --- | --- | --- |
+| 1 | `ingestion_run_id` | `bigint` | No | - |
+| 2 | `property_id` | `uuid` | No | - |
+| 3 | `outcome` | `text` | No | - |
+| 4 | `observed_at` | `timestamp with time zone` | No | - |
+
+Keys and relationships:
+- Primary key: (`ingestion_run_id`, `property_id`)
+- Foreign key: `ingestion_run_id -> property_ingestion_runs(id)` on delete
+  `CASCADE`
+- Foreign key: `property_id -> properties(id)` on delete `CASCADE`
+- `outcome` must be `inserted`, `updated`, or `unchanged`
+- The relationship records how a run observed a stable property; it contains
+  no property payload or history
+
+Indexes:
+- `property_ingestion_run_properties_pkey` on `ingestion_run_id, property_id`
+- `idx_property_ingestion_run_properties_property_id` on `property_id`
 
 ## `public.requirements`
 
