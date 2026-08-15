@@ -9,7 +9,6 @@ Public tables found:
 - `property_first_runs`
 - `properties`
 - `property_ingestion_runs`
-- `property_ingestion_run_properties`
 - `requirements`
 
 Public views found:
@@ -101,28 +100,6 @@ Indexes:
 Triggers:
 - `trg_property_ingestion_runs_set_updated_at`: `BEFORE UPDATE`, keeps
   `updated_at` current
-
-## `public.property_ingestion_run_properties`
-
-| # | Column | Type | Nullable | Default |
-| --- | --- | --- | --- | --- |
-| 1 | `ingestion_run_id` | `bigint` | No | - |
-| 2 | `property_id` | `uuid` | No | - |
-| 3 | `outcome` | `text` | No | - |
-| 4 | `observed_at` | `timestamp with time zone` | No | - |
-
-Keys and relationships:
-- Primary key: (`ingestion_run_id`, `property_id`)
-- Foreign key: `ingestion_run_id -> property_ingestion_runs(id)` on delete
-  `CASCADE`
-- Foreign key: `property_id -> properties(id)` on delete `CASCADE`
-- `outcome` must be `inserted`, `updated`, or `unchanged`
-- The relationship records how a run observed a stable property; it contains
-  no property payload or history
-
-Indexes:
-- `property_ingestion_run_properties_pkey` on `ingestion_run_id, property_id`
-- `idx_property_ingestion_run_properties_property_id` on `property_id`
 
 ## `public.requirements`
 

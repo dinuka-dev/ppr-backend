@@ -1383,37 +1383,6 @@ def get_all_requirements():
     return rows
 
 
-def get_properties_by_ingestion_run_id(ingestion_run_id: int):
-    """
-    Fetch the stable properties observed in one ingestion run.
-
-    Args:
-        ingestion_run_id: The ingestion run to query.
-
-    Returns:
-        List[dict]: Properties list as RealDictCursor dictionary records.
-    """
-    conn = db_connection()
-    cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute(
-        """
-        SELECT property.*
-        FROM properties AS property
-        WHERE EXISTS (
-            SELECT 1
-            FROM property_ingestion_run_properties AS membership
-            WHERE membership.property_id = property.id
-              AND membership.ingestion_run_id = %s
-        )
-        """,
-        (ingestion_run_id,),
-    )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-    return rows
-
-
 def get_requirements_for_normalization():
     """
     Fetch requirements that are marked as not normalized, for use in the normalization process.
@@ -1464,38 +1433,6 @@ def get_matching_tasks_by_status(status: str, task_type: Optional[str] = "normal
     cursor.close()
     conn.close()
     return rows
-
-
-def get_property_ids_by_ingestion_run_id(ingestion_run_id: int):
-    """
-    Fetch the stable property IDs observed in one ingestion run.
-
-    Args:
-        ingestion_run_id: Ingestion run identifier.
-
-    Returns:
-        List[str]: List of property UUID strings.
-    """
-    conn = db_connection()
-    cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute(
-        """
-        SELECT property.id
-        FROM properties AS property
-        WHERE EXISTS (
-            SELECT 1
-            FROM property_ingestion_run_properties AS membership
-            WHERE membership.property_id = property.id
-              AND membership.ingestion_run_id = %s
-        )
-        """,
-        (ingestion_run_id,),
-    )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-
-    return [row["id"] for row in rows]
 
 
 def get_requirement_by_id(req_id: str):
@@ -1586,7 +1523,7 @@ if __name__ == "__main__":
 
     # save_sample_data(["properties", "requirements"], sample_size=13)
 
-    properties = get_properties_by_ingestion_run_id(1)
+    properties = get_properties_for_normalization()
     print(f"Properties found: {len(properties)}")
     
     requirements = get_all_requirements()
