@@ -1,6 +1,12 @@
 # Database Table Schemas
 
-Current live schema.
+Derived commentary on the tables this worker reads and writes. It explains what
+the columns mean, which the schema dump cannot.
+
+`ppr-frontend/schema.sql` is the complete, executable schema and the
+authoritative definition. This file covers only part of it — the scraper tables
+are described in `ppr-scraper/docs/scraper-sources-schema.md`. Where this file
+disagrees with `schema.sql`, `schema.sql` is correct.
 
 Public tables found:
 - `matching_scores`

@@ -53,10 +53,11 @@ The proof creates a two-requirement run, processes it with a deterministic
 evaluator (no live AI or map calls), verifies the persisted terminal outcomes,
 and removes its fixtures.
 
-For the complete data flow from the immutable requirement suggestion to the
-approved task snapshot, normal qualification and ranking, and stored-score
-configuration adjustment, see
-[Approved matching configuration workflow](docs/matching-configuration-workflow.md).
+The data flow runs from the immutable requirement suggestion, to the approved
+task snapshot, to qualification and ranking, and finally to stored-score
+configuration adjustment. `normalization/matching_configuration.py` owns the
+five universal mandatory criteria and their thresholds, `scoring/qualification.py`
+applies the approved thresholds, and `adjust.py` reranks stored scores.
 
 ### Inspect one matching configuration in memory
 
@@ -113,13 +114,27 @@ uv run python scripts/smoke_requirement_normalization.py \
 
 The command prints and optionally saves the normalized location, normalized
 size/use result, nine AI suggestions, final fourteen-entry configuration, call
-order, and checks. See the
-[workflow guide](docs/requirement-normalization-workflow.md#running-the-live-smoke-proof-safely)
-for the scenario definitions and safety details.
+order, and checks. The scenario definitions live in the script itself. It makes
+live OpenRouter requests, so run it deliberately; it reads and writes no
+PostgreSQL data.
 
 ### Verify the deployed Rightmove-to-PPR pipeline
 
-After all three services are deployed, run this proof deliberately from an
+**This proof is out of date and will fail. Do not rely on it during a
+deployment or cutover until it is rewritten.**
+
+It finds a run's properties by joining `properties` to `properties_batches` on
+`properties.batch_id`. Both the table and the column were removed when ingestion
+runs became summary-only records, and per-run property membership was dropped
+deliberately, so a run's exact property list can no longer be queried at all.
+The rewrite therefore needs a different approach: read the accepted counts from
+`property_ingestion_runs` by `batch_reference`, then identify the observed
+properties by source and an observation window over `last_seen_at`. That change
+should be made and tested during the deployment rehearsal, where the deployed
+services it needs are actually available.
+
+The rest of this section describes the proof's intended behaviour once it works
+again. After all three services are deployed, run it deliberately from an
 operator machine:
 
 ```bash
@@ -159,6 +174,17 @@ continuous integration. Optional positive-second settings
 `RIGHTMOVE_SMOKE_NORMALIZATION_TIMEOUT_SECONDS`, and
 `RIGHTMOVE_SMOKE_POLL_INTERVAL_SECONDS` override the conservative polling
 defaults.
+
+## Database schema
+
+This worker shares one PostgreSQL database with the dashboard and the scraper
+service. It never creates or changes schema.
+
+The complete, executable schema is `ppr-frontend/schema.sql`. Build an empty
+database with `psql "$DATABASE_URL" --file=schema.sql`, and regenerate that file
+from the frontend repository after any schema change. `tables-schema.md` in this
+repository is derived commentary explaining what the tables mean; where it
+disagrees with `schema.sql`, `schema.sql` is correct.
 
 ## Dokploy deployment
 

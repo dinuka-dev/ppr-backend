@@ -15,7 +15,6 @@ from scoring.qualification import MatchResultStatus
 
 CANONICAL_PROPERTY_ID = "11111111-1111-4111-8111-111111111111"
 CANONICAL_LISTING_ID = "rightmove-167001234"
-CANONICAL_BATCH_ID = 42
 
 
 def approved_configuration() -> dict:
@@ -40,7 +39,6 @@ def canonical_property(status: str = "available") -> dict:
         "listing_id": CANONICAL_LISTING_ID,
         "status": status,
         "normalized": True,
-        "batch_id": CANONICAL_BATCH_ID,
         "full_address": "10 Canonical Street, London",
         "postal_code": "EC1A 1BB",
         "sector": "retail_warehouses",
@@ -93,7 +91,6 @@ class CanonicalMatchingEligibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(property_record["listing_id"], CANONICAL_LISTING_ID)
         self.assertEqual(property_record["status"], "available")
         self.assertTrue(property_record["normalized"])
-        self.assertEqual(property_record["batch_id"], CANONICAL_BATCH_ID)
         self.assertEqual(property_record["sector"], "retail_warehouses")
         self.assertEqual(property_record["property_size_sqft"], 5_400)
         self.assertEqual(

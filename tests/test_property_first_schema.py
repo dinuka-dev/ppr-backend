@@ -28,19 +28,15 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
         unique_suffix = uuid.uuid4().hex
 
         self.cursor.execute(
-            "INSERT INTO properties_batches (name) VALUES (%s) RETURNING id;",
-            (f"property-first-contract-{unique_suffix}",),
-        )
-        self.batch_id = self.cursor.fetchone()[0]
-        self.cursor.execute(
             """
             INSERT INTO properties (
-                source, listing_id, batch_id, normalized, raw_data
+                source, listing_id, normalized, raw_data,
+                first_seen_at, last_seen_at
             )
-            VALUES (%s, %s, %s, true, '{}'::jsonb)
+            VALUES (%s, %s, true, '{}'::jsonb, now(), now())
             RETURNING id;
             """,
-            ("contract-test", unique_suffix, self.batch_id),
+            ("contract-test", unique_suffix),
         )
         self.property_id = self.cursor.fetchone()[0]
         self.requirement_ids = [self._insert_requirement() for _ in range(3)]
@@ -319,10 +315,6 @@ class PropertyFirstSchemaContractTests(unittest.TestCase):
             self.cursor.execute(
                 "DELETE FROM requirements WHERE id = ANY(%s);",
                 (self.requirement_ids,),
-            )
-            self.cursor.execute(
-                "DELETE FROM properties_batches WHERE id = %s;",
-                (self.batch_id,),
             )
             self.connection.commit()
 
