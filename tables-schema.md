@@ -54,12 +54,14 @@ Custom domain types used in `public.matching_scores` and
 | 22 | `normalized` | `boolean` | No | `false` |
 | 23 | `first_seen_at` | `timestamp with time zone` | No | - |
 | 24 | `last_seen_at` | `timestamp with time zone` | No | - |
+| 25 | `miss_count` | `integer` | No | `0` |
 
 Keys and relationships:
 - Primary key: `id`
 - Unique: `properties_source_listing_key` on (`source`, `listing_id`)
-- Checks: `source` and `listing_id` must both be non-blank
+- Checks: `source` and `listing_id` must both be non-blank; `miss_count` must be nonnegative
 - A property is a stable current listing and is not owned by an ingestion run
+- `miss_count` tracks consecutive qualifying canonical-source absences and is reset when the listing is seen
 
 Indexes:
 - `idx_properties_normalized_data` using `GIN` on `normalized_data`
