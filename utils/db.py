@@ -15,6 +15,10 @@ from psycopg2.extras import Json, RealDictCursor, register_uuid, execute_values
 from approved_matching_configuration import (
     parse_approved_matching_configuration,
 )
+from utils.property_groups import (
+    TENURE_CONFLICT_SQL,
+    apply_effective_group_values,
+)
 
 # Load environment variables from .env
 load_dotenv()
@@ -1466,11 +1470,18 @@ def get_property_by_id(prop_id: str):
     """
     conn = db_connection()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute("SELECT * FROM properties WHERE id = %s", (prop_id,))
+    cursor.execute(
+        f"""
+        SELECT p.*, {TENURE_CONFLICT_SQL} AS tenure_conflict
+        FROM properties AS p
+        WHERE p.id = %s
+        """,
+        (prop_id,),
+    )
     row = cursor.fetchone()
     cursor.close()
     conn.close()
-    return row
+    return apply_effective_group_values(row) if row is not None else None
 
 
 def get_properties_by_ids(property_ids: list[str]):
@@ -1486,11 +1497,18 @@ def get_properties_by_ids(property_ids: list[str]):
     conn = db_connection()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
     placeholders = ', '.join(['%s'] * len(property_ids))
-    cursor.execute(f"SELECT * FROM properties WHERE id IN ({placeholders})", property_ids)
+    cursor.execute(
+        f"""
+        SELECT p.*, {TENURE_CONFLICT_SQL} AS tenure_conflict
+        FROM properties AS p
+        WHERE p.id IN ({placeholders})
+        """,
+        property_ids,
+    )
     rows = cursor.fetchall()
     cursor.close()
     conn.close()
-    return rows
+    return [apply_effective_group_values(row) for row in rows]
 
 
 def get_matching_scores_by_task_id(task_id: int):

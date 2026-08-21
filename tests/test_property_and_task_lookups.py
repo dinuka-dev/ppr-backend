@@ -36,9 +36,49 @@ class PropertyLookupTests(unittest.TestCase):
         self.assertEqual(result, properties)
         sql, values = cursor.execute.call_args.args
         self.assertIn("FROM properties", sql)
-        self.assertIn("WHERE id IN (%s, %s)", sql)
+        self.assertIn("WHERE p.id IN (%s, %s)", sql)
         self.assertNotIn("property_ingestion_run", sql)
         self.assertEqual(values, ["property-1", "property-2"])
+
+    def test_exposes_conflicting_known_tenures_as_unknown(self):
+        connection, _ = create_database_result(
+            one_row={
+                "id": "property-1",
+                "tenure": "freehold",
+                "normalized_data": {"tenure": "freehold", "price": 250000},
+                "quality_flags": ["missing_postcode"],
+                "tenure_conflict": True,
+            }
+        )
+
+        with patch("utils.db.db_connection", return_value=connection):
+            result = get_property_by_id("property-1")
+
+        self.assertEqual(result["tenure"], "unknown")
+        self.assertEqual(result["normalized_data"]["tenure"], "unknown")
+        self.assertEqual(result["normalized_data"]["price"], 250000)
+        self.assertEqual(
+            result["quality_flags"],
+            ["missing_postcode", "tenure_conflict"],
+        )
+
+    def test_keeps_representative_values_when_unknown_is_the_only_other_tenure(self):
+        connection, _ = create_database_result(
+            one_row={
+                "id": "property-1",
+                "tenure": "freehold",
+                "normalized_data": {"tenure": "freehold"},
+                "quality_flags": [],
+                "tenure_conflict": False,
+            }
+        )
+
+        with patch("utils.db.db_connection", return_value=connection):
+            result = get_property_by_id("property-1")
+
+        self.assertEqual(result["tenure"], "freehold")
+        self.assertEqual(result["normalized_data"]["tenure"], "freehold")
+        self.assertEqual(result["quality_flags"], [])
 
 
 class MatchingTaskLookupTests(unittest.TestCase):

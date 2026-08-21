@@ -9,6 +9,10 @@ from psycopg2.extras import Json, RealDictCursor, execute_values
 
 from property_first.configuration import derive_equal_weight_configuration
 from utils.db import db_connection
+from utils.property_groups import (
+    TENURE_CONFLICT_SQL,
+    apply_effective_group_values,
+)
 
 
 class PropertyFirstRunCreationError(ValueError):
@@ -385,10 +389,10 @@ def load_property_first_run_work(run_id: int) -> dict[str, Any]:
                 )
 
             cursor.execute(
-                """
-                SELECT *
-                FROM properties
-                WHERE id = %s;
+                f"""
+                SELECT p.*, {TENURE_CONFLICT_SQL} AS tenure_conflict
+                FROM properties AS p
+                WHERE p.id = %s;
                 """,
                 (run["property_id"],),
             )
@@ -429,7 +433,7 @@ def load_property_first_run_work(run_id: int) -> dict[str, Any]:
 
             return {
                 "run": run,
-                "property": dict(property_row),
+                "property": apply_effective_group_values(property_row),
                 "pending_results": pending_results,
             }
     finally:
