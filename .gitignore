@@ -13,6 +13,8 @@ wheels/
 
 .logfire/
 samples/
+.ruff_cache/
+.pytest_cache
 normalization/__pycache__/
 scoring/__pycache__/
 utils/__pycache__/
